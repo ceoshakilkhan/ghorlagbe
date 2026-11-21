@@ -53,12 +53,36 @@ CREATE TABLE IF NOT EXISTS apartments (
     size numeric(10, 2),
     status varchar(20) NOT NULL DEFAULT 'available',
     rent_amount numeric(12, 2) NOT NULL DEFAULT 0,
+    tag varchar(20) NOT NULL DEFAULT 'Family',
     description text,
     CONSTRAINT apartments_unique_unit UNIQUE (building_id, unit_number),
     CONSTRAINT apartments_floor_positive CHECK (floor > 0),
     CONSTRAINT apartments_size_non_negative CHECK (size IS NULL OR size >= 0),
     CONSTRAINT apartments_rent_non_negative CHECK (rent_amount >= 0),
-    CONSTRAINT apartments_status_valid CHECK (status IN ('available', 'occupied'))
+    CONSTRAINT apartments_status_valid CHECK (status IN ('available', 'occupied')),
+    CONSTRAINT apartments_tag_valid CHECK (tag IN ('Bachelor', 'Family'))
+);
+
+ALTER TABLE apartments
+    ADD COLUMN IF NOT EXISTS tag varchar(20) NOT NULL DEFAULT 'Family';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'apartments_tag_valid'
+    ) THEN
+        ALTER TABLE apartments
+            ADD CONSTRAINT apartments_tag_valid CHECK (tag IN ('Bachelor', 'Family'));
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS apartment_images (
+    image_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    apartment_id uuid NOT NULL REFERENCES apartments(apartment_id) ON DELETE CASCADE,
+    image_url text NOT NULL,
+    caption varchar(160),
+    sort_order integer NOT NULL DEFAULT 0,
+    CONSTRAINT apartment_images_sort_positive CHECK (sort_order >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS manager_assignments (
@@ -154,6 +178,9 @@ CREATE INDEX IF NOT EXISTS users_role_id_idx
 
 CREATE INDEX IF NOT EXISTS apartments_building_status_idx
     ON apartments (building_id, status);
+
+CREATE INDEX IF NOT EXISTS apartment_images_apartment_idx
+    ON apartment_images (apartment_id, sort_order);
 
 CREATE INDEX IF NOT EXISTS manager_assignments_building_idx
     ON manager_assignments (building_id);

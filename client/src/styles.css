@@ -401,12 +401,139 @@ button {
 }
 
 .apartment-image {
-  height: 150px;
-  background: linear-gradient(135deg, #dcebd7, #a9c7aa);
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 150px;
+  max-height: 210px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: #dcebd7;
   display: grid;
   place-items: center;
   color: #548764;
   position: relative;
+  text-align: left;
+}
+
+.apartment-card-tag {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  background: #183b2c;
+  color: #fff;
+  border-radius: 20px;
+  padding: 5px 9px;
+  font-size: 10px;
+}
+
+.tag-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.tag-filters button {
+  min-width: 82px;
+  border: 1px solid #dce8dc;
+  background: #fff;
+  color: #65776b;
+  border-radius: 20px;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tag-filters button.active {
+  background: #236043;
+  border-color: #236043;
+  color: #fff;
+}
+
+.detail-tag-row {
+  margin: 18px 0 -10px;
+}
+
+.apartment-tag {
+  display: inline-block;
+  border-radius: 20px;
+  background: #edf5ea;
+  color: #42764d;
+  padding: 6px 10px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.photo-upload-panel {
+  margin-bottom: 22px;
+  border: 1px solid #e1ebe1;
+  border-radius: 7px;
+  background: #fbfcfb;
+  padding: 16px;
+}
+
+.photo-upload-panel h3 {
+  margin: 0;
+  font: 700 14px Manrope;
+  color: #31543e;
+}
+
+.photo-upload-panel p {
+  margin: 6px 0 0;
+  color: #7d8e84;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.photo-upload-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 12px;
+}
+
+.photo-upload-controls .management-field {
+  margin: 0;
+}
+
+.photo-file-input {
+  display: grid;
+  gap: 6px;
+  color: #587062;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.photo-file-input input {
+  max-width: 100%;
+  font-size: 10px;
+}
+
+.upload-status {
+  color: #315f3c !important;
+  font-weight: 700;
+}
+
+.apartment-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 55%;
+  display: block;
+  transition: transform 0.35s ease;
+}
+
+.apartment-image:hover img,
+.apartment-image:focus-visible img {
+  transform: scale(1.025);
+}
+
+.apartment-image:focus-visible {
+  outline: 3px solid #76b866;
+  outline-offset: -3px;
 }
 
 .apartment-image span {
@@ -766,6 +893,23 @@ button {
   margin-top: 30px;
 }
 
+.role-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.role-panels-grid {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.role-panels-grid .management-panel {
+  margin-top: 0;
+}
+
 .admin-tabs {
   display: flex;
   gap: 4px;
@@ -1003,6 +1147,265 @@ button {
   color: #a64b3e;
 }
 
+.apartment-detail-modal {
+  width: min(1120px, 96vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 10px;
+  position: relative;
+  box-shadow: 0 24px 70px #102e1d55;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(330px, 0.85fr);
+}
+
+.apartment-detail-modal .modal-close {
+  z-index: 3;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 4px 16px #1a352628;
+}
+
+.apartment-gallery {
+  min-height: 520px;
+  background: #edf3ec;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 4px;
+}
+
+.apartment-gallery figure {
+  margin: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.apartment-gallery figure.gallery-main {
+  grid-row: 1 / 3;
+}
+
+.apartment-gallery img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.apartment-gallery figcaption {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  background: #183b2ccc;
+  color: #fff;
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 10px;
+}
+
+.gallery-placeholder {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  display: grid;
+  place-items: center;
+  color: #6a9973;
+}
+
+.apartment-detail-copy {
+  padding: 38px;
+}
+
+.detail-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.detail-title-row h2 {
+  margin: 0 0 7px;
+  font: 700 25px Manrope;
+  color: #1d4430;
+}
+
+.detail-title-row p {
+  margin: 0;
+  color: #7d8e84;
+  font-size: 12px;
+}
+
+.detail-title-row > strong {
+  white-space: nowrap;
+  color: #236043;
+  font: 800 21px Manrope;
+}
+
+.detail-title-row > strong small {
+  display: block;
+  text-align: right;
+  color: #819087;
+  font: 500 10px "DM Sans";
+}
+
+.detail-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 25px 0;
+}
+
+.detail-spec-grid div {
+  border: 1px solid #e6eee6;
+  border-radius: 7px;
+  padding: 12px;
+}
+
+.detail-spec-grid small,
+.detail-spec-grid strong {
+  display: block;
+}
+
+.detail-spec-grid small {
+  color: #87968d;
+  font-size: 10px;
+  margin-bottom: 4px;
+}
+
+.detail-spec-grid strong {
+  color: #315a42;
+  font-size: 12px;
+}
+
+.detail-description h3 {
+  margin: 0 0 8px;
+  font: 700 14px Manrope;
+}
+
+.detail-description p {
+  color: #718277;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.whatsapp-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 20px;
+  background: #1fa855;
+  color: #fff;
+  text-decoration: none;
+  border-radius: 7px;
+  padding: 13px 16px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.table-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-edit {
+  display: inline-grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 5px;
+  background: #edf5ea;
+  color: #42764d;
+}
+
+.icon-edit:hover {
+  background: #dceedd;
+}
+
+.edit-modal-backdrop {
+  z-index: 30;
+}
+
+.edit-modal {
+  width: min(620px, 94vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 9px;
+  padding: 24px;
+  box-shadow: 0 20px 60px #123b2b55;
+}
+
+.edit-modal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.edit-modal-heading h2 {
+  margin: 0;
+  color: #244b35;
+  font: 700 18px Manrope;
+}
+
+.edit-modal-heading .modal-close {
+  position: static;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #e1e9e1;
+  border-radius: 50%;
+  font-size: 20px;
+}
+
+.edit-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.edit-modal-grid .management-field input,
+.edit-modal-grid .management-field select {
+  min-height: 40px;
+}
+
+.edit-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.agreement-kind-tabs {
+  display: flex;
+  gap: 6px;
+  margin: -4px 0 14px;
+}
+
+.agreement-kind-tabs button {
+  border: 1px solid #dce8dc;
+  background: #fff;
+  color: #65776b;
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.agreement-kind-tabs button.active {
+  background: #236043;
+  border-color: #236043;
+  color: #fff;
+}
+
 @media (max-width: 800px) {
   .site-nav {
     display: none;
@@ -1040,6 +1443,18 @@ button {
 
   .apartment-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .apartment-image {
+    max-height: none;
+  }
+
+  .apartment-detail-modal {
+    grid-template-columns: 1fr;
+  }
+
+  .apartment-gallery {
+    min-height: 310px;
   }
 
   .feature-strip {
@@ -1084,6 +1499,11 @@ button {
     grid-template-columns: 1fr;
   }
 
+  .apartment-image {
+    aspect-ratio: 16 / 9;
+    min-height: 190px;
+  }
+
   .section-title {
     align-items: start;
     flex-direction: column;
@@ -1121,9 +1541,12 @@ button {
     padding: 16px;
   }
 
+  .edit-modal-grid,
   .overview-grid,
-  .management-form {
-    grid-template-columns: 1fr;
+  .role-overview-grid,
+  .management-form,
+  .photo-upload-controls {
+    grid-template-columns: 1fr 1fr;
   }
 
   .admin-tabs {
@@ -1136,5 +1559,34 @@ button {
 
   .auth-modal {
     padding: 25px 20px;
+  }
+
+  .apartment-detail-modal {
+    max-height: 94vh;
+  }
+
+  .apartment-gallery {
+    min-height: 240px;
+  }
+
+  .apartment-gallery figure.gallery-main {
+    grid-row: auto;
+  }
+
+  .apartment-detail-copy {
+    padding: 24px 20px;
+  }
+
+  .detail-title-row {
+    display: block;
+  }
+
+  .detail-title-row > strong {
+    display: block;
+    margin-top: 14px;
+  }
+
+  .detail-title-row > strong small {
+    display: inline;
   }
 }

@@ -5,11 +5,13 @@ import {
   CircleDollarSign,
   LogIn,
   Menu,
+  MessageCircle,
   Search,
+  X,
   ShieldCheck,
   Users,
 } from "lucide-react";
-import { api } from "../api";
+import { api, API_ORIGIN } from "../api";
 import { ApartmentCard } from "./ApartmentCard";
 import { AuthModal } from "./AuthModal";
 import type { Apartment, AuthResponse } from "../types";
@@ -28,12 +30,17 @@ export function PublicHome({
   const [apartments, setApartments] = useState<Apartment[]>([]);
   const [search, setSearch] = useState("");
   const [authMode, setAuthMode] = useState<"login" | "register" | null>(null);
+  const [selectedApartment, setSelectedApartment] = useState<Apartment | null>(null);
+  const [tagFilter, setTagFilter] = useState<"All" | "Bachelor" | "Family">("All");
   const [error, setError] = useState("");
 
-  const loadApartments = async (term = "") => {
+  const loadApartments = async (
+    term = "",
+    tag: "All" | "Bachelor" | "Family" = tagFilter,
+  ) => {
     try {
       const response = await api<{ data: Apartment[] }>(
-        `/apartments/public${term ? `?search=${encodeURIComponent(term)}` : ""}`,
+        `/apartments/public?${new URLSearchParams({ ...(term ? { search: term } : {}), ...(tag !== "All" ? { tag } : {}) }).toString()}`,
       );
       setApartments(response.data);
       setError("");
@@ -45,6 +52,22 @@ export function PublicHome({
   };
   useEffect(() => {
     void loadApartments();
+  }, []);
+
+  useEffect(() => {
+    const openHashListing = () => {
+      const match = window.location.hash.match(/^#apartment=(.+)$/);
+      if (!match) {
+        setSelectedApartment(null);
+        return;
+      }
+      void api<{ data: Apartment }>(`/apartments/public/${encodeURIComponent(match[1])}`)
+        .then((response) => setSelectedApartment(response.data))
+        .catch(() => setSelectedApartment(null));
+    };
+    openHashListing();
+    window.addEventListener("hashchange", openHashListing);
+    return () => window.removeEventListener("hashchange", openHashListing);
   }, []);
 
   return (
@@ -159,7 +182,7 @@ export function PublicHome({
               }
               placeholder="Search by city, building or unit"
             />
-            <button onClick={() => void loadApartments(search)}>Search</button>
+            <button onClick={() => void loadApartments(search, tagFilter)}>Search</button>
           </div>
         </section>
         {error && <div className="public-error">{error}</div>}
@@ -172,12 +195,29 @@ export function PublicHome({
             </div>
             <span className="result-count">{apartments.length} available</span>
           </div>
+          <div className="tag-filters" aria-label="Filter apartments by tenant type">
+            {(["All", "Bachelor", "Family"] as const).map((tag) => (
+              <button
+                key={tag}
+                className={tagFilter === tag ? "active" : ""}
+                onClick={() => {
+                  setTagFilter(tag);
+                  void loadApartments(search, tag);
+                }}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
           <div className="apartment-grid">
             {apartments.map((apartment) => (
               <ApartmentCard
                 key={apartment.id}
                 apartment={apartment}
-                onView={() => setAuthMode("register")}
+                onView={(listing) => {
+                  setSelectedApartment(listing);
+                  window.history.replaceState(null, "", `#apartment=${listing.id}`);
+                }}
               />
             ))}
             {!apartments.length && (
@@ -205,6 +245,15 @@ export function PublicHome({
           </div>
         </section>
       </main>
+      {selectedApartment && (
+        <ApartmentDetailModal
+          apartment={selectedApartment}
+          onClose={() => {
+            setSelectedApartment(null);
+            window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+          }}
+        />
+      )}
       {authMode && (
         <AuthModal
           mode={authMode}
@@ -215,6 +264,63 @@ export function PublicHome({
           }}
         />
       )}
+    </div>
+  );
+}
+
+function ApartmentDetailModal({
+  apartment,
+  onClose,
+}: {
+  apartment: Apartment;
+  onClose: () => void;
+}) {
+  const listingUrl = `${window.location.origin}${window.location.pathname}#apartment=${apartment.id}`;
+  const message = `Apartment ID: ${apartment.id}\nI'm interested in ${apartment.building}, Unit ${apartment.unitNumber}.\nTag: ${apartment.tag || "Family"}\n৳${Number(apartment.rentAmount).toLocaleString("en-BD")}/month\n${apartment.address}, ${apartment.city}\n${listingUrl}`;
+  const whatsappUrl = `https://wa.me/8801910369221?text=${encodeURIComponent(message)}`;
+
+  return (
+    <div
+      className="modal-backdrop apartment-detail-backdrop"
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <article className="apartment-detail-modal">
+        <button className="modal-close" onClick={onClose} aria-label="Close apartment details">
+          <X size={20} />
+        </button>
+        <div className="apartment-gallery">
+          {apartment.images?.length ? apartment.images.map((image, index) => (
+            <figure className={index === 0 ? "gallery-main" : ""} key={`${image.url}-${index}`}>
+              <img src={image.url.startsWith("/uploads/") ? `${API_ORIGIN}${image.url}` : image.url} alt={image.caption || `${apartment.building} ${apartment.unitNumber}`} />
+              {image.caption && <figcaption>{image.caption}</figcaption>}
+            </figure>
+          )) : <div className="gallery-placeholder"><Building2 size={52} /></div>}
+        </div>
+        <div className="apartment-detail-copy">
+          <p className="eyebrow">AVAILABLE APARTMENT</p>
+          <div className="detail-title-row">
+            <div>
+              <h2>{apartment.building}</h2>
+              <p>{apartment.address}, {apartment.city}</p>
+            </div>
+            <strong>৳{Number(apartment.rentAmount).toLocaleString("en-BD")}<small>/month</small></strong>
+          </div>
+          <div className="detail-tag-row"><span className="apartment-tag">{apartment.tag || "Family"}</span></div>
+          <div className="detail-spec-grid">
+            <div><small>Unit</small><strong>{apartment.unitNumber}</strong></div>
+            <div><small>Floor</small><strong>{apartment.floor}</strong></div>
+            <div><small>Type</small><strong>{apartment.type || "Apartment"}</strong></div>
+            <div><small>Size</small><strong>{apartment.size ? `${apartment.size} sq ft` : "Not listed"}</strong></div>
+          </div>
+          <div className="detail-description">
+            <h3>About this apartment</h3>
+            <p>{apartment.description || "A comfortable apartment available for rent. Contact us for a viewing and complete details."}</p>
+          </div>
+          <a className="whatsapp-button" href={whatsappUrl} target="_blank" rel="noreferrer">
+            <MessageCircle size={18} /> Ask on WhatsApp
+          </a>
+        </div>
+      </article>
     </div>
   );
 }

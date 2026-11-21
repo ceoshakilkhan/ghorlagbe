@@ -7,6 +7,14 @@ export type User = {
   role: Role;
 };
 
+export type ApartmentImage = {
+  id?: string;
+  url: string;
+  caption?: string;
+};
+
+export type ApartmentTag = "Bachelor" | "Family";
+
 export type Apartment = {
   id: string;
   unitNumber: string;
@@ -18,6 +26,8 @@ export type Apartment = {
   building: string;
   address: string;
   city: string;
+  tag?: ApartmentTag;
+  images?: ApartmentImage[];
 };
 
 export type Summary = {
@@ -58,6 +68,7 @@ export type ManagedApartment = {
   size?: number;
   status: "available" | "occupied";
   rentAmount: number;
+  tag: ApartmentTag;
   description?: string;
 };
 
@@ -107,6 +118,29 @@ export type ManagerAssignment = {
   apartmentId?: string;
   apartment?: string;
   assignedAt?: string;
+};
+
+export type RentalAgreement = {
+  agreement_id: string;
+  apartment_id: string;
+  tenant_id: string;
+  start_date: string;
+  end_date?: string;
+  rent_amount: number;
+  payment_day: number;
+  status: "draft" | "active" | "ended" | "cancelled";
+  notes?: string;
+};
+
+export type OwnerAgreement = {
+  agreement_id: string;
+  apartment_id: string;
+  user_id: string;
+  start_date: string;
+  end_date?: string;
+  rent_share_percent: number;
+  terms?: string;
+  status: "draft" | "active" | "ended" | "cancelled";
 };
 
 export type AuthResponse = {

@@ -85,8 +85,8 @@ const insertApartment = async (building: string, index: number, tenant?: string)
   const unit = `S${String(index).padStart(2, "0")}`;
   const tenantKey = tenant ? await userId(tenant) : null;
   await db.query(
-    `INSERT INTO apartments (building_id, user_id, unit_number, floor, type, size, status, rent_amount, description)
-     SELECT $1::uuid,$2::uuid,$3::varchar(30),$4::integer,$5::varchar(50),$6::numeric,$7::varchar(20),$8::numeric,$9::text
+    `INSERT INTO apartments (building_id, user_id, unit_number, floor, type, size, status, rent_amount, tag, description)
+     SELECT $1::uuid,$2::uuid,$3::varchar(30),$4::integer,$5::varchar(50),$6::numeric,$7::varchar(20),$8::numeric,$9::varchar(20),$10::text
      WHERE NOT EXISTS (SELECT 1 FROM apartments WHERE building_id = $1::uuid AND unit_number = $3::varchar(30))`,
     [
       buildingKey,
@@ -97,10 +97,34 @@ const insertApartment = async (building: string, index: number, tenant?: string)
       850 + index * 12.5,
       tenantKey ? "occupied" : "available",
       28000 + index * 750,
+      index % 2 ? "Bachelor" : "Family",
       `Seed apartment ${unit} with complete test listing details.`,
     ],
   );
+  await db.query(
+    "UPDATE apartments SET tag = $2 WHERE building_id = $1 AND unit_number = $3",
+    [buildingKey, index % 2 ? "Bachelor" : "Family", unit],
+  );
   return unit;
+};
+
+const insertApartmentImages = async (building: string, unit: string, index: number) => {
+  const apartmentKey = await apartmentId(building, unit);
+  const urls = [
+    `https://images.unsplash.com/photo-1568605114967-8130f3a36994?auto=format&fit=crop&w=1200&q=85&sig=${index}-1`,
+    `https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=1200&q=85&sig=${index}-2`,
+    `https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=1200&q=85&sig=${index}-3`,
+  ];
+  for (let imageIndex = 0; imageIndex < urls.length; imageIndex += 1) {
+    await db.query(
+      `INSERT INTO apartment_images (apartment_id, image_url, caption, sort_order)
+       SELECT $1::uuid,$2::text,$3::varchar(160),$4::integer
+       WHERE NOT EXISTS (
+         SELECT 1 FROM apartment_images WHERE apartment_id = $1::uuid AND sort_order = $4::integer
+       )`,
+      [apartmentKey, urls[imageIndex], ["Exterior", "Living area", "Bedroom view"][imageIndex], imageIndex],
+    );
+  }
 };
 
 const insertAssignment = async (manager: string, building: string, apartment?: string) => {
@@ -214,9 +238,15 @@ try {
   const apartments: { building: string; unit: string; tenant?: string }[] = [];
   for (let index = 1; index <= 10; index += 1) {
     const tenant = `tenant${index}@ghorlagbe.test`;
-    apartments.push({ building: buildings[index - 1], unit: await insertApartment(buildings[index - 1], index * 2 - 1, tenant) });
-    apartments.push({ building: buildings[index - 1], unit: await insertApartment(buildings[index - 1], index * 2) });
+    const firstUnit = await insertApartment(buildings[index - 1], index * 2 - 1, tenant);
+    const secondUnit = await insertApartment(buildings[index - 1], index * 2);
+    apartments.push({ building: buildings[index - 1], unit: firstUnit });
+    apartments.push({ building: buildings[index - 1], unit: secondUnit });
+    await insertApartmentImages(buildings[index - 1], firstUnit, index * 2 - 1);
+    await insertApartmentImages(buildings[index - 1], secondUnit, index * 2);
   }
+
+  await db.query("UPDATE apartments SET tag = 'Bachelor' WHERE unit_number = 'S02' AND status = 'available'");
 
   for (let index = 0; index < 10; index += 1) {
     await insertAssignment(`manager${(index % 3) + 1}@ghorlagbe.test`, buildings[index], index % 2 ? apartments[index * 2].unit : undefined);

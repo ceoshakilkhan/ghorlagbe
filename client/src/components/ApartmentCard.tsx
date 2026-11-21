@@ -1,5 +1,8 @@
 import { ArrowRight, Building2 } from "lucide-react";
 import type { Apartment } from "../types";
+import { API_ORIGIN } from "../api";
+
+const imageUrl = (url: string) => url.startsWith("/uploads/") ? `${API_ORIGIN}${url}` : url;
 
 const money = (value: number) => `৳${Number(value).toLocaleString("en-BD")}`;
 
@@ -8,14 +11,24 @@ export function ApartmentCard({
   onView,
 }: {
   apartment: Apartment;
-  onView: () => void;
+  onView: (apartment: Apartment) => void;
 }) {
   return (
     <article className="apartment-card">
-      <div className="apartment-image">
-        <Building2 size={42} />
+      <button
+        type="button"
+        className="apartment-image"
+        onClick={() => onView(apartment)}
+        aria-label={`Open details for ${apartment.building}, unit ${apartment.unitNumber}`}
+      >
+        {apartment.images?.[0]?.url ? (
+          <img src={imageUrl(apartment.images[0].url)} alt={`${apartment.building} ${apartment.unitNumber}`} />
+        ) : (
+          <Building2 size={42} />
+        )}
         <span>Available</span>
-      </div>
+        {apartment.tag && <b className="apartment-card-tag">{apartment.tag}</b>}
+      </button>
       <div className="apartment-card-body">
         <div className="card-title">
           <div>
@@ -37,7 +50,7 @@ export function ApartmentCard({
               : `Floor ${apartment.floor}`}
           </span>
         </div>
-        <button className="card-link" onClick={onView}>
+        <button className="card-link" onClick={() => onView(apartment)}>
           View details <ArrowRight size={15} />
         </button>
       </div>

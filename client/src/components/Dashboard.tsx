@@ -5,6 +5,7 @@ import {
   Home,
   LayoutDashboard,
   Link2,
+  Pencil,
   Plus,
   Receipt,
   RefreshCw,
@@ -14,7 +15,7 @@ import {
   Users,
   WalletCards,
 } from "lucide-react";
-import { api } from "../api";
+import { api, API_URL } from "../api";
 import type {
   Building,
   ManagedApartment,
@@ -23,6 +24,8 @@ import type {
   Payment,
   Payout,
   RoleRecord,
+  RentalAgreement,
+  OwnerAgreement,
   Summary,
   User,
 } from "../types";
@@ -34,7 +37,8 @@ type Tab =
   | "users"
   | "payments"
   | "payouts"
-  | "assignments";
+  | "assignments"
+  | "agreements";
 type AdminData = {
   roles: RoleRecord[];
   buildings: Building[];
@@ -43,9 +47,28 @@ type AdminData = {
   payments: Payment[];
   payouts: Payout[];
   assignments: ManagerAssignment[];
+  rentalAgreements: RentalAgreement[];
+  ownerAgreements: OwnerAgreement[];
+};
+type ReadOnlyData = {
+  buildings: Building[];
+  apartments: ManagedApartment[];
+  payments: Payment[];
+  payouts: Payout[];
+  rentalAgreements: RentalAgreement[];
+  ownerAgreements: OwnerAgreement[];
+};
+const emptyReadOnlyData: ReadOnlyData = {
+  buildings: [],
+  apartments: [],
+  payments: [],
+  payouts: [],
+  rentalAgreements: [],
+  ownerAgreements: [],
 };
 type Mutation = (path: string, body: object, label: string) => Promise<boolean>;
 type Removal = (path: string, label: string) => Promise<void>;
+type Update = (path: string, body: object, label: string) => Promise<boolean>;
 
 const emptyData: AdminData = {
   roles: [],
@@ -55,6 +78,8 @@ const emptyData: AdminData = {
   payments: [],
   payouts: [],
   assignments: [],
+  rentalAgreements: [],
+  ownerAgreements: [],
 };
 const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: "overview", label: "Overview", icon: <LayoutDashboard size={16} /> },
@@ -64,6 +89,7 @@ const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: "payments", label: "Payments", icon: <Receipt size={16} /> },
   { id: "payouts", label: "Payouts", icon: <WalletCards size={16} /> },
   { id: "assignments", label: "Assignments", icon: <Link2 size={16} /> },
+  { id: "agreements", label: "User Agreements", icon: <ShieldCheck size={16} /> },
 ];
 
 export function Dashboard({
@@ -81,17 +107,20 @@ export function Dashboard({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const [readOnlyData, setReadOnlyData] = useState<ReadOnlyData>(emptyReadOnlyData);
 
   const load = async () => {
     setLoading(true);
     setError("");
     try {
-      const summaryResponse = await api<{ data: Summary }>(
-        "/dashboard/summary",
-      );
-      setSummary(summaryResponse.data);
+      if (user.role !== "Tenant") {
+        const summaryResponse = await api<{ data: Summary }>(
+          "/dashboard/summary",
+        );
+        setSummary(summaryResponse.data);
+      }
       if (user.role === "Admin") {
-        const [roles, buildings, apartments, users, payments, payouts, assignments] =
+        const [roles, buildings, apartments, users, payments, payouts, assignments, rentalAgreements, ownerAgreements] =
           await Promise.all([
             api<{ data: RoleRecord[] }>("/roles"),
             api<{ data: Building[] }>("/buildings?limit=100"),
@@ -100,6 +129,8 @@ export function Dashboard({
             api<{ data: Payment[] }>("/payments?limit=100"),
             api<{ data: Payout[] }>("/payouts?limit=100"),
             api<{ data: ManagerAssignment[] }>("/manager-assignments"),
+            api<{ data: RentalAgreement[] }>("/rental-agreements?limit=100"),
+            api<{ data: OwnerAgreement[] }>("/owner-agreements?limit=100"),
           ]);
         setData({
           roles: roles.data,
@@ -109,6 +140,37 @@ export function Dashboard({
           payments: payments.data,
           payouts: payouts.data,
           assignments: assignments.data,
+          rentalAgreements: rentalAgreements.data,
+          ownerAgreements: ownerAgreements.data,
+        });
+      } else if (user.role === "Owner") {
+        const [buildings, apartments, ownerPayments, payouts, agreements] =
+          await Promise.all([
+            api<{ data: Building[] }>("/buildings?limit=100"),
+            api<{ data: ManagedApartment[] }>("/apartments?limit=100"),
+            api<{ data: Payment[] }>("/payments?limit=100"),
+            api<{ data: Payout[] }>("/payouts?limit=100"),
+            api<{ data: OwnerAgreement[] }>("/owner-agreements?limit=100"),
+          ]);
+        setReadOnlyData({
+          ...emptyReadOnlyData,
+          buildings: buildings.data,
+          apartments: apartments.data,
+          payments: ownerPayments.data,
+          payouts: payouts.data,
+          ownerAgreements: agreements.data,
+        });
+      } else if (user.role === "Tenant") {
+        const [apartments, tenantPayments, agreements] = await Promise.all([
+          api<{ data: ManagedApartment[] }>("/apartments?limit=100"),
+          api<{ data: Payment[] }>("/payments?limit=100"),
+          api<{ data: RentalAgreement[] }>("/rental-agreements?limit=100"),
+        ]);
+        setReadOnlyData({
+          ...emptyReadOnlyData,
+          apartments: apartments.data,
+          payments: tenantPayments.data,
+          rentalAgreements: agreements.data,
         });
       }
     } catch (failure) {
@@ -133,6 +195,20 @@ export function Dashboard({
     } catch (failure) {
       setError(
         failure instanceof Error ? failure.message : `Could not create ${label}.`,
+      );
+      return false;
+    }
+  };
+
+  const update: Update = async (path, body, label) => {
+    try {
+      await api(path, { method: "PATCH", body: JSON.stringify(body) });
+      setNotice(`${label[0].toUpperCase()}${label.slice(1)} updated.`);
+      await load();
+      return true;
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : `Could not update ${label}.`,
       );
       return false;
     }
@@ -219,8 +295,13 @@ export function Dashboard({
             setTab={setTab}
             data={data}
             create={create}
+            update={update}
             remove={remove}
           />
+        ) : user.role === "Owner" ? (
+          <OwnerWorkspace data={readOnlyData} />
+        ) : user.role === "Tenant" ? (
+          <TenantWorkspace data={readOnlyData} />
         ) : (
           <div className="access-note">
             <ShieldCheck size={21} />
@@ -238,17 +319,93 @@ export function Dashboard({
   );
 }
 
+function OwnerWorkspace({ data }: { data: ReadOnlyData }) {
+  const paidCount = data.payments.filter((item) => item.status === "paid").length;
+  const pendingPayouts = data.payouts.filter((item) => item.status === "pending");
+  const pendingAmount = pendingPayouts.reduce((total, item) => total + Number(item.amount), 0);
+  return (
+    <section className="admin-workspace">
+      <nav className="admin-tabs" aria-label="Owner sections">
+        <button className="active" type="button"><LayoutDashboard size={16} />My property portfolio</button>
+        <button type="button"><Receipt size={16} />Payments</button>
+        <button type="button"><WalletCards size={16} />Payouts</button>
+      </nav>
+      <div className="role-overview-grid">
+        <div className="overview-item"><small>Buildings</small><strong>{data.buildings.length}</strong></div>
+        <div className="overview-item"><small>Apartments</small><strong>{data.apartments.length}</strong></div>
+        <div className="overview-item"><small>Paid records</small><strong>{paidCount}</strong></div>
+        <div className="overview-item"><small>Pending payout</small><strong>৳{pendingAmount.toLocaleString()}</strong></div>
+      </div>
+      <div className="role-panels-grid">
+        <Panel title="My properties" description="Read-only access to properties linked to your owner agreements.">
+          <Table headers={["Building", "Unit", "Rent", "Status"]} empty="No properties assigned.">
+            {data.apartments.map((item) => <tr key={item.id}><td><strong>{item.building}</strong></td><td>{item.unitNumber}</td><td>৳{Number(item.rentAmount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
+          </Table>
+        </Panel>
+        <Panel title="Owner agreements" description="Your active and historical ownership terms.">
+          <Table headers={["Apartment", "Share", "Status", "Start"]} empty="No owner agreements found.">
+            {data.ownerAgreements.map((item) => <tr key={item.agreement_id}><td>{item.apartment_id}</td><td>{item.rent_share_percent}%</td><td><Status value={item.status} /></td><td>{formatDate(item.start_date)}</td></tr>)}
+          </Table>
+        </Panel>
+        <Panel title="Payout records" description="Payout history for your apartments.">
+          <Table headers={["Apartment", "Month", "Amount", "Status"]} empty="No payouts found.">
+            {data.payouts.map((item) => <tr key={item.id}><td>{item.apartment}</td><td>{formatDate(item.payoutMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
+          </Table>
+        </Panel>
+      </div>
+    </section>
+  );
+}
+
+function TenantWorkspace({ data }: { data: ReadOnlyData }) {
+  const paidCount = data.payments.filter((item) => item.status === "paid").length;
+  const pendingCount = data.payments.filter((item) => item.status === "pending").length;
+  return (
+    <section className="admin-workspace">
+      <nav className="admin-tabs" aria-label="Tenant sections">
+        <button className="active" type="button"><LayoutDashboard size={16} />My rental</button>
+        <button type="button"><Receipt size={16} />My payments</button>
+      </nav>
+      <div className="role-overview-grid">
+        <div className="overview-item"><small>My apartments</small><strong>{data.apartments.length}</strong></div>
+        <div className="overview-item"><small>Rental agreements</small><strong>{data.rentalAgreements.length}</strong></div>
+        <div className="overview-item"><small>Paid payments</small><strong>{paidCount}</strong></div>
+        <div className="overview-item"><small>Pending payments</small><strong>{pendingCount}</strong></div>
+      </div>
+      <div className="role-panels-grid">
+        <Panel title="My apartment" description="Read-only details for your assigned residence.">
+          <Table headers={["Building", "Unit", "Floor", "Rent", "Status"]} empty="No apartment assigned.">
+            {data.apartments.map((item) => <tr key={item.id}><td><strong>{item.building}</strong></td><td>{item.unitNumber}</td><td>{item.floor}</td><td>৳{Number(item.rentAmount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
+          </Table>
+        </Panel>
+        <Panel title="Rental agreement" description="Dates, rent, and payment terms for your lease.">
+          <Table headers={["Apartment", "Rent", "Payment day", "Status", "Start"]} empty="No rental agreement found.">
+            {data.rentalAgreements.map((item) => <tr key={item.agreement_id}><td>{item.apartment_id}</td><td>৳{Number(item.rent_amount).toLocaleString()}</td><td>{item.payment_day}</td><td><Status value={item.status} /></td><td>{formatDate(item.start_date)}</td></tr>)}
+          </Table>
+        </Panel>
+        <Panel title="Payment history" description="Only your own payment records are visible.">
+          <Table headers={["Apartment", "Month", "Amount", "Status"]} empty="No payments found.">
+            {data.payments.map((item) => <tr key={item.id}><td>{item.apartment}</td><td>{formatDate(item.paymentMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
+          </Table>
+        </Panel>
+      </div>
+    </section>
+  );
+}
+
 function AdminWorkspace({
   tab,
   setTab,
   data,
   create,
+  update,
   remove,
 }: {
   tab: Tab;
   setTab: (tab: Tab) => void;
   data: AdminData;
   create: Mutation;
+  update: Update;
   remove: Removal;
 }) {
   return (
@@ -267,22 +424,25 @@ function AdminWorkspace({
       </nav>
       {tab === "overview" && <Overview data={data} />}
       {tab === "buildings" && (
-        <Buildings data={data} create={create} remove={remove} />
+        <Buildings data={data} create={create} update={update} remove={remove} />
       )}
       {tab === "apartments" && (
-        <Apartments data={data} create={create} remove={remove} />
+        <Apartments data={data} create={create} update={update} remove={remove} />
       )}
       {tab === "users" && (
-        <UsersPanel data={data} create={create} remove={remove} />
+        <UsersPanel data={data} create={create} update={update} remove={remove} />
       )}
       {tab === "payments" && (
-        <Payments data={data} create={create} remove={remove} />
+        <Payments data={data} create={create} update={update} remove={remove} />
       )}
       {tab === "payouts" && (
-        <Payouts data={data} create={create} remove={remove} />
+        <Payouts data={data} create={create} update={update} remove={remove} />
       )}
       {tab === "assignments" && (
-        <Assignments data={data} create={create} remove={remove} />
+        <Assignments data={data} create={create} update={update} remove={remove} />
+      )}
+      {tab === "agreements" && (
+        <UserAgreementPanel data={data} create={create} remove={remove} />
       )}
     </section>
   );
@@ -373,7 +533,8 @@ function FormGrid({
   );
 }
 
-function Buildings({ data, create, remove }: { data: AdminData; create: Mutation; remove: Removal }) {
+function Buildings({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
+  const [editing, setEditing] = useState<Building | null>(null);
   const [form, setForm] = useState({ name: "", address: "", city: "", totalFloors: "1", description: "" });
   return (
     <Panel title="Buildings" description="Create and remove properties in your portfolio.">
@@ -385,32 +546,74 @@ function Buildings({ data, create, remove }: { data: AdminData; create: Mutation
         <Field label="Description"><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
       </FormGrid>
       <Table headers={["Building", "City", "Apartments", "Occupied", ""]} empty="No buildings created yet.">
-        {data.buildings.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.address}</small></td><td>{item.city}</td><td>{item.apartments ?? 0}</td><td>{item.occupied ?? 0}</td><td><Delete onClick={() => void remove(`/buildings/${item.id}`, "building")} /></td></tr>)}
+        {data.buildings.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.address}</small></td><td>{item.city}</td><td>{item.apartments ?? 0}</td><td>{item.occupied ?? 0}</td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/buildings/${item.id}`, "building")} /></td></tr>)}
       </Table>
+      {editing && <EditDialog title="Edit building" values={{ name: editing.name, address: editing.address, city: editing.city, totalFloors: String(editing.totalFloors), description: editing.description || "" }} fields={[{ key: "name", label: "Name" }, { key: "address", label: "Address" }, { key: "city", label: "City" }, { key: "totalFloors", label: "Floors", type: "number" }, { key: "description", label: "Description" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/buildings/${editing.id}`, { ...values, totalFloors: Number(values.totalFloors) }, "building")) setEditing(null); }} />}
     </Panel>
   );
 }
 
-function Apartments({ data, create, remove }: { data: AdminData; create: Mutation; remove: Removal }) {
-  const [form, setForm] = useState({ buildingId: "", unitNumber: "", floor: "1", type: "", rentAmount: "0", status: "available" });
+function Apartments({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
+  const [editing, setEditing] = useState<ManagedApartment | null>(null);
+  const [form, setForm] = useState({ buildingId: "", unitNumber: "", floor: "1", type: "", rentAmount: "0", status: "available", tag: "Family" });
+  const [selectedApartmentId, setSelectedApartmentId] = useState("");
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
+  const [uploadStatus, setUploadStatus] = useState("");
+
+  const uploadPhotos = async () => {
+    if (!selectedApartmentId || !photoFiles.length) {
+      setUploadStatus("Select an apartment and at least one photo.");
+      return;
+    }
+    const body = new FormData();
+    photoFiles.forEach((file) => body.append("photos", file));
+    const token = localStorage.getItem("ghorlagbe_token");
+    const response = await fetch(`${API_URL}/apartments/${selectedApartmentId}/images`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setUploadStatus(result.error || "Photo upload failed.");
+      return;
+    }
+    setUploadStatus(`${result.data?.length ?? photoFiles.length} photos uploaded successfully.`);
+    setPhotoFiles([]);
+  };
   return (
     <Panel title="Apartments" description="Add units, set their rent, and remove units from any property.">
-      <FormGrid onSubmit={async (event) => { event.preventDefault(); if (await create("/apartments", { ...form, floor: Number(form.floor), rentAmount: Number(form.rentAmount) }, "apartment")) setForm({ buildingId: "", unitNumber: "", floor: "1", type: "", rentAmount: "0", status: "available" }); }}>
+      <FormGrid onSubmit={async (event) => { event.preventDefault(); if (await create("/apartments", { ...form, floor: Number(form.floor), rentAmount: Number(form.rentAmount) }, "apartment")) setForm({ buildingId: "", unitNumber: "", floor: "1", type: "", rentAmount: "0", status: "available", tag: "Family" }); }}>
         <Field label="Building"><select required value={form.buildingId} onChange={(e) => setForm({ ...form, buildingId: e.target.value })}><option value="">Select building</option>{data.buildings.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
         <Field label="Unit number"><input required value={form.unitNumber} onChange={(e) => setForm({ ...form, unitNumber: e.target.value })} /></Field>
         <Field label="Floor"><input required min="1" type="number" value={form.floor} onChange={(e) => setForm({ ...form, floor: e.target.value })} /></Field>
         <Field label="Type"><input value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} /></Field>
         <Field label="Monthly rent"><input min="0" type="number" value={form.rentAmount} onChange={(e) => setForm({ ...form, rentAmount: e.target.value })} /></Field>
         <Field label="Status"><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="available">Available</option><option value="occupied">Occupied</option></select></Field>
+        <Field label="Resident tag"><select value={form.tag} onChange={(e) => setForm({ ...form, tag: e.target.value })}><option value="Bachelor">Bachelor</option><option value="Family">Family</option></select></Field>
       </FormGrid>
-      <Table headers={["Unit", "Building", "Floor", "Rent", "Status", ""]} empty="No apartments created yet.">
-        {data.apartments.map((item) => <tr key={item.id}><td><strong>{item.unitNumber}</strong><small>{item.type || "Apartment"}</small></td><td>{item.building}</td><td>{item.floor}</td><td>৳{Number(item.rentAmount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Delete onClick={() => void remove(`/apartments/${item.id}`, "apartment")} /></td></tr>)}
+      <div className="photo-upload-panel">
+        <div>
+          <h3>Apartment photos</h3>
+          <p>Select an apartment, then upload JPG, PNG, or WebP images. Photos appear in its homepage gig and direct listing link.</p>
+        </div>
+        <div className="photo-upload-controls">
+          <Field label="Apartment"><select value={selectedApartmentId} onChange={(e) => setSelectedApartmentId(e.target.value)}><option value="">Select apartment</option>{data.apartments.map((item) => <option key={item.id} value={item.id}>{item.building} · {item.unitNumber}</option>)}</select></Field>
+          <label className="photo-file-input"><span>Choose photos</span><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhotoFiles(Array.from(event.target.files || []))} /></label>
+          <button type="button" className="button-primary" onClick={() => void uploadPhotos()}>Upload photos</button>
+        </div>
+        {uploadStatus && <p className="upload-status">{uploadStatus}</p>}
+      </div>
+      <Table headers={["Unit", "Building", "Floor", "Rent", "Tag", "Status", ""]} empty="No apartments created yet.">
+        {data.apartments.map((item) => <tr key={item.id}><td><strong>{item.unitNumber}</strong><small>{item.type || "Apartment"}</small></td><td>{item.building}</td><td>{item.floor}</td><td>৳{Number(item.rentAmount).toLocaleString()}</td><td><Status value={item.tag || "Family"} /></td><td><Status value={item.status} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/apartments/${item.id}`, "apartment")} /></td></tr>)}
       </Table>
+      {editing && <EditDialog title="Edit apartment" values={{ buildingId: editing.buildingId, tenantId: editing.tenantId || "", unitNumber: editing.unitNumber, floor: String(editing.floor), type: editing.type || "", size: String(editing.size ?? ""), rentAmount: String(editing.rentAmount), status: editing.status, tag: editing.tag || "Family", description: editing.description || "" }} fields={[{ key: "buildingId", label: "Building", options: data.buildings.map((item) => item.id) }, { key: "tenantId", label: "Tenant", options: ["", ...data.users.filter((item) => item.role === "Tenant").map((item) => item.id)] }, { key: "unitNumber", label: "Unit number" }, { key: "floor", label: "Floor", type: "number" }, { key: "type", label: "Type" }, { key: "size", label: "Size", type: "number" }, { key: "rentAmount", label: "Monthly rent", type: "number" }, { key: "status", label: "Status", options: ["available", "occupied"] }, { key: "tag", label: "Resident tag", options: ["Bachelor", "Family"] }, { key: "description", label: "Description" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/apartments/${editing.id}`, { ...values, tenantId: values.tenantId || null, floor: Number(values.floor), size: values.size ? Number(values.size) : null, rentAmount: Number(values.rentAmount) }, "apartment")) setEditing(null); }} />}
     </Panel>
   );
 }
 
-function UsersPanel({ data, create, remove }: { data: AdminData; create: Mutation; remove: Removal }) {
+function UsersPanel({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
+  const [editing, setEditing] = useState<ManagedUser | null>(null);
   const [form, setForm] = useState({ name: "", email: "", password: "", roleId: "" });
   return (
     <Panel title="Users" description="Create staff and resident accounts, or remove accounts that are no longer active.">
@@ -421,13 +624,15 @@ function UsersPanel({ data, create, remove }: { data: AdminData; create: Mutatio
         <Field label="Role"><select required value={form.roleId} onChange={(e) => setForm({ ...form, roleId: e.target.value })}><option value="">Select role</option>{data.roles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
       </FormGrid>
       <Table headers={["User", "Email", "Role", ""]} empty="No users found.">
-        {data.users.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td><Status value={item.role} /></td><td><Delete onClick={() => void remove(`/users/${item.id}`, "user")} /></td></tr>)}
+        {data.users.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td><Status value={item.role} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/users/${item.id}`, "user")} /></td></tr>)}
       </Table>
+      {editing && <EditDialog title="Edit user" values={{ name: editing.name, email: editing.email, phone: editing.phone || "", address: editing.address || "", roleId: editing.roleId || "" }} fields={[{ key: "name", label: "Full name" }, { key: "email", label: "Email", type: "email" }, { key: "phone", label: "Phone" }, { key: "address", label: "Address" }, { key: "roleId", label: "Role", options: data.roles.map((item) => item.id) }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/users/${editing.id}`, values, "user")) setEditing(null); }} />}
     </Panel>
   );
 }
 
-function Payments({ data, create, remove }: { data: AdminData; create: Mutation; remove: Removal }) {
+function Payments({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
+  const [editing, setEditing] = useState<Payment | null>(null);
   const [form, setForm] = useState({ userId: "", apartmentId: "", paymentMonth: "", amount: "", paymentDate: "", status: "paid" });
   return (
     <Panel title="Payments" description="Record rent payments and remove incorrect entries.">
@@ -440,13 +645,15 @@ function Payments({ data, create, remove }: { data: AdminData; create: Mutation;
         <Field label="Status"><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="paid">Paid</option><option value="pending">Pending</option><option value="overdue">Overdue</option></select></Field>
       </FormGrid>
       <Table headers={["Tenant", "Apartment", "Month", "Amount", "Status", ""]} empty="No payments found.">
-        {data.payments.map((item) => <tr key={item.id}><td>{item.tenant}</td><td>{item.apartment}</td><td>{formatDate(item.paymentMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Delete onClick={() => void remove(`/payments/${item.id}`, "payment")} /></td></tr>)}
+        {data.payments.map((item) => <tr key={item.id}><td>{item.tenant}</td><td>{item.apartment}</td><td>{formatDate(item.paymentMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/payments/${item.id}`, "payment")} /></td></tr>)}
       </Table>
+      {editing && <EditDialog title="Edit payment" values={{ paymentMonth: editing.paymentMonth.slice(0, 10), amount: String(editing.amount), paymentDate: editing.date?.slice(0, 10) || "", status: editing.status, method: editing.method || "", referenceNo: editing.referenceNo || "", note: editing.note || "" }} fields={[{ key: "paymentMonth", label: "Payment month", type: "date" }, { key: "amount", label: "Amount", type: "number" }, { key: "paymentDate", label: "Payment date", type: "date" }, { key: "status", label: "Status", options: ["pending", "paid", "failed", "refunded"] }, { key: "method", label: "Method" }, { key: "referenceNo", label: "Reference" }, { key: "note", label: "Note" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/payments/${editing.id}`, { ...values, amount: Number(values.amount), paymentDate: values.paymentDate || null }, "payment")) setEditing(null); }} />}
     </Panel>
   );
 }
 
-function Payouts({ data, create, remove }: { data: AdminData; create: Mutation; remove: Removal }) {
+function Payouts({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
+  const [editing, setEditing] = useState<Payout | null>(null);
   const [form, setForm] = useState({ userId: "", apartmentId: "", payoutMonth: "", amount: "", payoutDate: "", status: "pending" });
   return (
     <Panel title="Payouts" description="Track owner payouts and remove incorrect financial records.">
@@ -459,13 +666,15 @@ function Payouts({ data, create, remove }: { data: AdminData; create: Mutation; 
         <Field label="Status"><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="pending">Pending</option><option value="paid">Paid</option></select></Field>
       </FormGrid>
       <Table headers={["Owner", "Apartment", "Month", "Amount", "Status", ""]} empty="No payouts found.">
-        {data.payouts.map((item) => <tr key={item.id}><td>{item.owner}</td><td>{item.apartment}</td><td>{formatDate(item.payoutMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Delete onClick={() => void remove(`/payouts/${item.id}`, "payout")} /></td></tr>)}
+        {data.payouts.map((item) => <tr key={item.id}><td>{item.owner}</td><td>{item.apartment}</td><td>{formatDate(item.payoutMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/payouts/${item.id}`, "payout")} /></td></tr>)}
       </Table>
+      {editing && <EditDialog title="Edit payout" values={{ payoutMonth: editing.payoutMonth.slice(0, 10), amount: String(editing.amount), payoutDate: editing.date?.slice(0, 10) || "", status: editing.status, method: editing.method || "", referenceNo: editing.referenceNo || "", note: editing.note || "" }} fields={[{ key: "payoutMonth", label: "Payout month", type: "date" }, { key: "amount", label: "Amount", type: "number" }, { key: "payoutDate", label: "Payout date", type: "date" }, { key: "status", label: "Status", options: ["pending", "paid", "failed", "cancelled"] }, { key: "method", label: "Method" }, { key: "referenceNo", label: "Reference" }, { key: "note", label: "Note" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/payouts/${editing.id}`, { ...values, amount: Number(values.amount), payoutDate: values.payoutDate || null }, "payout")) setEditing(null); }} />}
     </Panel>
   );
 }
 
-function Assignments({ data, create, remove }: { data: AdminData; create: Mutation; remove: Removal }) {
+function Assignments({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
+  const [editing, setEditing] = useState<ManagerAssignment | null>(null);
   const [form, setForm] = useState({ managerId: "", buildingId: "", apartmentId: "" });
   return (
     <Panel title="Manager assignments" description="Give managers access to a complete building or one specific apartment.">
@@ -475,11 +684,35 @@ function Assignments({ data, create, remove }: { data: AdminData; create: Mutati
         <Field label="Apartment (optional)"><select value={form.apartmentId} onChange={(e) => setForm({ ...form, apartmentId: e.target.value })}><option value="">Entire building</option>{data.apartments.filter((item) => item.buildingId === form.buildingId).map((item) => <option key={item.id} value={item.id}>{item.unitNumber}</option>)}</select></Field>
       </FormGrid>
       <Table headers={["Manager", "Building", "Apartment", ""]} empty="No assignments found.">
-        {data.assignments.map((item) => <tr key={item.id}><td>{item.manager}</td><td>{item.building}</td><td>{item.apartment || "Entire building"}</td><td><Delete onClick={() => void remove(`/manager-assignments/${item.id}`, "assignment")} /></td></tr>)}
+        {data.assignments.map((item) => <tr key={item.id}><td>{item.manager}</td><td>{item.building}</td><td>{item.apartment || "Entire building"}</td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/manager-assignments/${item.id}`, "assignment")} /></td></tr>)}
       </Table>
+      {editing && <EditDialog title="Edit manager assignment" values={{ managerId: editing.managerId, buildingId: editing.buildingId, apartmentId: editing.apartmentId || "" }} fields={[{ key: "managerId", label: "Manager", options: data.users.filter((item) => item.role === "Manager").map((item) => item.id) }, { key: "buildingId", label: "Building", options: data.buildings.map((item) => item.id) }, { key: "apartmentId", label: "Apartment", options: ["", ...data.apartments.filter((item) => item.buildingId === editing.buildingId).map((item) => item.id)] }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/manager-assignments/${editing.id}`, { managerId: values.managerId, buildingId: values.buildingId, apartmentId: values.apartmentId || null }, "assignment")) setEditing(null); }} />}
     </Panel>
   );
 }
+
+function UserAgreementPanel({ data, create, remove }: { data: AdminData; create: Mutation; remove: Removal }) {
+  const [kind, setKind] = useState<"rental" | "owner">("rental");
+  const [form, setForm] = useState({ apartmentId: "", tenantId: "", userId: "", startDate: "", endDate: "", rentAmount: "", paymentDay: "5", rentSharePercent: "70", status: "active", notes: "", terms: "" });
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (kind === "rental") {
+      await create("/rental-agreements", { apartmentId: form.apartmentId, tenantId: form.tenantId, startDate: form.startDate, endDate: form.endDate || undefined, rentAmount: Number(form.rentAmount), paymentDay: Number(form.paymentDay), status: form.status, notes: form.notes }, "rental agreement");
+    } else {
+      await create("/owner-agreements", { apartmentId: form.apartmentId, userId: form.userId, startDate: form.startDate, endDate: form.endDate || undefined, rentSharePercent: Number(form.rentSharePercent), terms: form.terms, status: form.status }, "owner agreement");
+    }
+  };
+  return <Panel title="User Agreements" description="Create or delete tenant rental and owner agreements. Agreements cannot be edited."><div className="agreement-kind-tabs"><button type="button" className={kind === "rental" ? "active" : ""} onClick={() => setKind("rental")}>Rental agreement</button><button type="button" className={kind === "owner" ? "active" : ""} onClick={() => setKind("owner")}>Owner agreement</button></div><FormGrid onSubmit={submit}><Field label="Apartment"><select required value={form.apartmentId} onChange={(event) => setForm({ ...form, apartmentId: event.target.value })}><option value="">Select apartment</option>{data.apartments.map((item) => <option key={item.id} value={item.id}>{item.building} · {item.unitNumber}</option>)}</select></Field>{kind === "rental" ? <><Field label="Tenant"><select required value={form.tenantId} onChange={(event) => setForm({ ...form, tenantId: event.target.value })}><option value="">Select tenant</option>{data.users.filter((item) => item.role === "Tenant").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field><Field label="Monthly rent"><input required type="number" min="1" value={form.rentAmount} onChange={(event) => setForm({ ...form, rentAmount: event.target.value })} /></Field><Field label="Payment day"><input required type="number" min="1" max="31" value={form.paymentDay} onChange={(event) => setForm({ ...form, paymentDay: event.target.value })} /></Field><Field label="Notes"><input value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></Field></> : <><Field label="Owner"><select required value={form.userId} onChange={(event) => setForm({ ...form, userId: event.target.value })}><option value="">Select owner</option>{data.users.filter((item) => item.role === "Owner").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field><Field label="Owner share %"><input required type="number" min="0" max="100" value={form.rentSharePercent} onChange={(event) => setForm({ ...form, rentSharePercent: event.target.value })} /></Field><Field label="Terms"><input value={form.terms} onChange={(event) => setForm({ ...form, terms: event.target.value })} /></Field></>}<Field label="Start date"><input required type="date" value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} /></Field><Field label="End date"><input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} /></Field><Field label="Status"><select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}><option value="draft">Draft</option><option value="active">Active</option><option value="ended">Ended</option><option value="cancelled">Cancelled</option></select></Field></FormGrid>{kind === "rental" ? <Table headers={["Agreement", "Apartment", "Tenant", "Rent", "Status", ""]} empty="No rental agreements.">{data.rentalAgreements.map((item) => <tr key={item.agreement_id}><td>{item.agreement_id.slice(0, 8)}</td><td>{item.apartment_id}</td><td>{item.tenant_id}</td><td>৳{Number(item.rent_amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Delete onClick={() => void remove(`/rental-agreements/${item.agreement_id}`, "rental agreement")} /></td></tr>)}</Table> : <Table headers={["Agreement", "Apartment", "Owner", "Share", "Status", ""]} empty="No owner agreements.">{data.ownerAgreements.map((item) => <tr key={item.agreement_id}><td>{item.agreement_id.slice(0, 8)}</td><td>{item.apartment_id}</td><td>{item.user_id}</td><td>{item.rent_share_percent}%</td><td><Status value={item.status} /></td><td><Delete onClick={() => void remove(`/owner-agreements/${item.agreement_id}`, "owner agreement")} /></td></tr>)}</Table>}</Panel>;
+}
+
+type EditField = { key: string; label: string; type?: string; options?: string[] };
+
+function EditDialog({ title, values, fields, onClose, onSave }: { title: string; values: Record<string, string>; fields: EditField[]; onClose: () => void; onSave: (values: Record<string, string>) => Promise<void> }) {
+  const [form, setForm] = useState(values);
+  return <div className="modal-backdrop edit-modal-backdrop"><div className="edit-modal"><div className="edit-modal-heading"><h2>{title}</h2><button type="button" className="modal-close" onClick={onClose}>×</button></div><form onSubmit={async (event) => { event.preventDefault(); await onSave(form); }}><div className="edit-modal-grid">{fields.map((field) => <Field label={field.label} key={field.key}>{field.options ? <select value={form[field.key] || ""} onChange={(event) => setForm({ ...form, [field.key]: event.target.value })}>{field.options.map((option) => <option key={option} value={option}>{option}</option>)}</select> : <input type={field.type || "text"} value={form[field.key] || ""} onChange={(event) => setForm({ ...form, [field.key]: event.target.value })} />}</Field>)}</div><div className="edit-modal-actions"><button type="button" className="button-ghost" onClick={onClose}>Cancel</button><button type="submit" className="button-primary">Save changes</button></div></form></div></div>;
+}
+
+function Actions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) { return <div className="table-actions"><button className="icon-edit" title="Edit" aria-label="Edit" onClick={onEdit}><Pencil size={15} /></button><Delete onClick={onDelete} /></div>; }
 
 function Table({ headers, children }: { headers: string[]; empty: string; children: React.ReactNode }) {
   return <div className="table-wrap"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;

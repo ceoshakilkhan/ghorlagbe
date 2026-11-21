@@ -20,8 +20,29 @@ import {
   sendDbError,
 } from "./utils/http.js";
 import { accessScope, accessTable } from "./utils/access.js";
+import multer from "multer";
+import path from "node:path";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 
 const app = express();
+const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
+fs.mkdirSync(uploadsDir, { recursive: true });
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: uploadsDir,
+    filename: (_req, file, callback) => {
+      const extension = path.extname(file.originalname).toLowerCase();
+      callback(null, `${randomUUID()}${extension}`);
+    },
+  }),
+  limits: { fileSize: 8 * 1024 * 1024, files: 10 },
+  fileFilter: (_req, file, callback) => {
+    callback(null, ["image/jpeg", "image/png", "image/webp"].includes(file.mimetype));
+  },
+});
+app.use("/uploads", express.static(uploadsDir));
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -64,14 +85,19 @@ const publicApartmentQuery = asyncRoute(async (req, res) => {
     `
     SELECT a.apartment_id AS id, a.unit_number AS "unitNumber", a.floor, a.type, a.size,
       a.rent_amount AS "rentAmount", a.description, b.building_id AS "buildingId",
-      b.name AS building, b.address, b.city
+      b.name AS building, b.address, b.city, a.tag AS tag,
+      COALESCE(json_agg(json_build_object('id', ai.image_id, 'url', ai.image_url, 'caption', ai.caption) ORDER BY ai.sort_order)
+        FILTER (WHERE ai.image_id IS NOT NULL), '[]'::json) AS images
     FROM apartments a JOIN buildings b ON b.building_id = a.building_id
+      LEFT JOIN apartment_images ai ON ai.apartment_id = a.apartment_id
     WHERE a.status = 'available'
       AND ($1::text IS NULL OR b.name ILIKE $1 OR b.city ILIKE $1 OR a.unit_number ILIKE $1)
+      AND ($2::text IS NULL OR a.tag = $2)
+    GROUP BY a.apartment_id, b.building_id
     ORDER BY b.name, a.floor, a.unit_number
     LIMIT 100
   `,
-    [search],
+    [search, typeof req.query.tag === "string" && ["Bachelor", "Family"].includes(req.query.tag) ? req.query.tag : null],
   );
   res.json({ data: rows });
 });
@@ -179,9 +205,95 @@ app.get(
 
 // Public website surface.
 app.get("/api/apartments/public", publicApartmentQuery);
+app.get(
+  "/api/apartments/public/:id",
+  asyncRoute(async (req, res) => {
+    const id = idParam(req, res);
+    if (!id) return;
+    const { rows } = await pool.query(
+      `
+      SELECT a.apartment_id AS id, a.unit_number AS "unitNumber", a.floor, a.type, a.size,
+        a.status, a.rent_amount AS "rentAmount", a.description,
+        b.building_id AS "buildingId", b.name AS building, b.address, b.city, a.tag AS tag,
+        COALESCE(json_agg(json_build_object('id', ai.image_id, 'url', ai.image_url, 'caption', ai.caption) ORDER BY ai.sort_order)
+          FILTER (WHERE ai.image_id IS NOT NULL), '[]'::json) AS images
+      FROM apartments a JOIN buildings b ON b.building_id = a.building_id
+        LEFT JOIN apartment_images ai ON ai.apartment_id = a.apartment_id
+      WHERE a.apartment_id = $1 AND a.status = 'available'
+      GROUP BY a.apartment_id, b.building_id
+      `,
+      [id],
+    );
+    if (!rows.length) {
+      res.status(404).json({ error: "Apartment not found." });
+      return;
+    }
+    res.json({ data: rows[0] });
+  }),
+);
 
 // Everything below this point is protected by authentication and role checks.
 app.use("/api", authenticate);
+
+app.post(
+  "/api/apartments/:id/images",
+  authorize("Admin", "Manager"),
+  upload.array("photos", 10),
+  asyncRoute(async (req, res) => {
+    const apartmentId = idParam(req, res);
+    if (!apartmentId) return;
+    if (
+      !(await canManageResource((req as AuthRequest).user!, "apartment", apartmentId))
+    ) {
+      res.status(403).json({ error: "You cannot manage photos for this apartment." });
+      return;
+    }
+    const files = req.files as Express.Multer.File[] | undefined;
+    if (!files?.length) {
+      res.status(400).json({ error: "Choose at least one JPG, PNG, or WebP photo." });
+      return;
+    }
+    const inserted: unknown[] = [];
+    for (let index = 0; index < files.length; index += 1) {
+      const file = files[index];
+      const { rows } = await pool.query(
+        `INSERT INTO apartment_images (apartment_id, image_url, caption, sort_order)
+         VALUES ($1,$2,$3,$4)
+         RETURNING image_id AS id, image_url AS "imageUrl", caption, sort_order AS "sortOrder"`,
+        [apartmentId, `/uploads/${file.filename}`, file.originalname, index],
+      );
+      inserted.push(rows[0]);
+    }
+    res.status(201).json({ data: inserted });
+  }),
+);
+
+app.delete(
+  "/api/apartment-images/:id",
+  authorize("Admin", "Manager"),
+  asyncRoute(async (req, res) => {
+    const imageId = idParam(req, res);
+    if (!imageId) return;
+    const image = await pool.query(
+      "SELECT image_id AS id, apartment_id AS \"apartmentId\", image_url AS \"imageUrl\" FROM apartment_images WHERE image_id = $1",
+      [imageId],
+    );
+    if (!image.rows.length) {
+      res.status(404).json({ error: "Photo not found." });
+      return;
+    }
+    if (
+      !(await canManageResource((req as AuthRequest).user!, "apartment", image.rows[0].apartmentId))
+    ) {
+      res.status(403).json({ error: "You cannot manage photos for this apartment." });
+      return;
+    }
+    await pool.query("DELETE FROM apartment_images WHERE image_id = $1", [imageId]);
+    const filename = path.basename(String(image.rows[0].imageUrl));
+    fs.unlink(path.join(uploadsDir, filename), () => undefined);
+    res.status(204).send();
+  }),
+);
 
 app.get(
   "/api/dashboard/summary",
@@ -552,7 +664,7 @@ app.delete(
 
 app.get(
   "/api/apartments",
-  authorize("Admin", "Manager", "Owner"),
+  authorize("Admin", "Manager", "Owner", "Tenant"),
   asyncRoute(async (req, res) => {
     const user = (req as AuthRequest).user!;
     const { limit, offset } = page(req);
@@ -572,7 +684,7 @@ app.get(
       `
     SELECT a.apartment_id AS id, a.building_id AS "buildingId", b.name AS building,
       a.user_id AS "tenantId", a.unit_number AS "unitNumber", a.floor, a.type, a.size,
-      a.status, a.rent_amount AS "rentAmount", a.description
+      a.status, a.rent_amount AS "rentAmount", a.tag, a.description
     FROM apartments a JOIN buildings b ON b.building_id = a.building_id
     ${filters.length ? `WHERE ${filters.join(" AND ")}` : ""}
     ORDER BY b.name, a.floor, a.unit_number LIMIT $1 OFFSET $2
@@ -606,9 +718,9 @@ app.post(
     try {
       const { rows } = await pool.query(
         `
-      INSERT INTO apartments (building_id, user_id, unit_number, floor, type, size, status, rent_amount, description)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-      RETURNING apartment_id AS id, building_id AS "buildingId", user_id AS "tenantId", unit_number AS "unitNumber", floor, type, size, status, rent_amount AS "rentAmount", description
+      INSERT INTO apartments (building_id, user_id, unit_number, floor, type, size, status, rent_amount, tag, description)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      RETURNING apartment_id AS id, building_id AS "buildingId", user_id AS "tenantId", unit_number AS "unitNumber", floor, type, size, status, rent_amount AS "rentAmount", tag, description
     `,
         [
           body.buildingId,
@@ -619,6 +731,7 @@ app.post(
           body.size ?? null,
           body.status ?? "available",
           rent,
+          ["Bachelor", "Family"].includes(String(body.tag)) ? body.tag : "Family",
           body.description ?? null,
         ],
       );
@@ -644,12 +757,14 @@ app.patch(
     const body = req.body as Record<string, unknown>;
     const allowed: Record<string, string> = {
       tenantId: "user_id",
+    buildingId: "building_id",
       unitNumber: "unit_number",
       floor: "floor",
       type: "type",
       size: "size",
       status: "status",
       rentAmount: "rent_amount",
+      tag: "tag",
       description: "description",
     };
     const fields = Object.keys(body).filter((key) => key in allowed);
@@ -665,7 +780,7 @@ app.patch(
       .join(", ");
     try {
       const { rows } = await pool.query(
-        `UPDATE apartments SET ${set} WHERE apartment_id = $${values.length + 1} RETURNING apartment_id AS id, building_id AS "buildingId", user_id AS "tenantId", unit_number AS "unitNumber", floor, type, size, status, rent_amount AS "rentAmount", description`,
+        `UPDATE apartments SET ${set} WHERE apartment_id = $${values.length + 1} RETURNING apartment_id AS id, building_id AS "buildingId", user_id AS "tenantId", unit_number AS "unitNumber", floor, type, size, status, rent_amount AS "rentAmount", tag, description`,
         [...values, id],
       );
       if (!rows.length) {
@@ -1248,6 +1363,37 @@ app.post(
     } catch (error) {
       sendDbError(error, res);
     }
+  }),
+);
+
+app.patch(
+  "/api/manager-assignments/:id",
+  authorize("Admin"),
+  asyncRoute(async (req, res) => {
+    const id = idParam(req, res);
+    if (!id) return;
+    const body = req.body as Record<string, unknown>;
+    const fields: Record<string, string> = {
+      managerId: "user_id",
+      buildingId: "building_id",
+      apartmentId: "apartment_id",
+    };
+    const keys = Object.keys(body).filter((key) => key in fields);
+    if (!keys.length) {
+      res.status(400).json({ error: "Provide at least one editable assignment field." });
+      return;
+    }
+    const values = keys.map((key) => body[key]);
+    const set = keys.map((key, index) => `${fields[key]} = $${index + 1}`).join(", ");
+    const { rows } = await pool.query(
+      `UPDATE manager_assignments SET ${set} WHERE assignment_id = $${values.length + 1} RETURNING assignment_id AS id, user_id AS "managerId", building_id AS "buildingId", apartment_id AS "apartmentId", assigned_at AS "assignedAt"`,
+      [...values, id],
+    );
+    if (!rows.length) {
+      res.status(404).json({ error: "Manager assignment not found." });
+      return;
+    }
+    res.json({ data: rows[0] });
   }),
 );
 
