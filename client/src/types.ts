@@ -70,6 +70,7 @@ export type ManagedApartment = {
   rentAmount: number;
   tag: ApartmentTag;
   description?: string;
+  images?: ApartmentImage[];
 };
 
 export type ManagedUser = User & {

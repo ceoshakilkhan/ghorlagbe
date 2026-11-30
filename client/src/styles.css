@@ -474,6 +474,88 @@ button {
   padding: 16px;
 }
 
+.create-apartment-photos {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+}
+
+.apartment-photo-slots {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.photo-slot {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e1ebe1;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.photo-slot label {
+  color: #42644e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.photo-slot-cover {
+  border-color: #b7d5b3;
+  background: #f7fbf5;
+}
+
+.photo-slot input {
+  width: 100%;
+  min-width: 0;
+  color: #728478;
+  font-size: 10px;
+}
+
+.photo-slot input:disabled {
+  cursor: not-allowed;
+}
+
+.photo-slot-note {
+  color: #7d8e84;
+  font-size: 10px;
+}
+
+.photo-slot-selected {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+  color: #587062;
+  font-size: 10px;
+}
+
+.photo-slot-selected span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-slot-selected button {
+  justify-self: start;
+  background: transparent;
+  color: #a64b3e;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0;
+}
+
+.photo-upload-panel > .button-primary {
+  margin-top: 12px;
+}
+
+.photo-upload-panel > .button-primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .photo-upload-panel h3 {
   margin: 0;
   font: 700 14px Manrope;
@@ -1032,6 +1114,13 @@ button {
   font-weight: 700;
 }
 
+.amount-hint {
+  color: #819087;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
 .management-field input,
 .management-field select {
   width: 100%;
@@ -1469,6 +1558,10 @@ button {
   .management-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .apartment-photo-slots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 540px) {
@@ -1549,6 +1642,10 @@ button {
     grid-template-columns: 1fr 1fr;
   }
 
+  .apartment-photo-slots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .admin-tabs {
     margin-right: -25px;
   }
@@ -1588,5 +1685,135 @@ button {
 
   .detail-title-row > strong small {
     display: inline;
+  }
+}
+
+.dashboard-screen {
+  background:
+    radial-gradient(ellipse at 85% 0, #edf5e9 0, transparent 34rem),
+    #f6f8f6;
+}
+
+.dashboard-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  box-shadow: 0 2px 12px #163c2410;
+}
+
+.dashboard-content {
+  max-width: 1160px;
+  padding-top: 38px;
+}
+
+.back-link {
+  margin-bottom: 28px;
+}
+
+.dashboard-content h1 {
+  letter-spacing: -0.8px;
+}
+
+.dashboard-stat {
+  border-color: #e6ece6;
+  box-shadow: 0 3px 12px #163c2408;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.dashboard-stat:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px #163c2412;
+}
+
+.dashboard-stat > div {
+  width: 38px;
+  height: 38px;
+}
+
+.admin-tabs {
+  scrollbar-width: thin;
+  scrollbar-color: #c8d9c8 transparent;
+}
+
+.admin-tabs button {
+  border-radius: 7px 7px 0 0;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.admin-tabs button:hover {
+  background: #edf5eb;
+}
+
+.admin-tabs button:focus-visible,
+.overview-shortcut:focus-visible {
+  outline: 2px solid #67a866;
+  outline-offset: 2px;
+}
+
+.admin-overview,
+.management-panel {
+  border-color: #e3ebe3;
+  box-shadow: 0 5px 18px #163c2408;
+}
+
+.overview-shortcut {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.overview-shortcut:hover {
+  transform: translateY(-2px);
+  border-color: #c9ddc8;
+  box-shadow: 0 6px 16px #163c2410;
+}
+
+.overview-shortcut span {
+  display: block;
+  margin-top: 8px;
+  color: #438054;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.management-form {
+  background: #f8faf7;
+}
+
+.table-wrap tbody tr {
+  transition: background 120ms ease;
+}
+
+.table-wrap tbody tr:hover {
+  background: #f8fbf7;
+}
+
+@media (max-width: 800px) {
+  .dashboard-content {
+    padding: 34px 20px;
+  }
+}
+
+@media (max-width: 540px) {
+  .dashboard-content {
+    padding: 28px 16px;
+  }
+
+  .back-link {
+    margin-bottom: 22px;
+  }
+
+  .admin-tabs {
+    margin-right: -16px;
+  }
+
+  .admin-tabs button {
+    padding: 10px 11px;
+  }
+
+  .overview-grid {
+    gap: 9px;
   }
 }

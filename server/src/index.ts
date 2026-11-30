@@ -29,6 +29,7 @@ import { randomUUID } from "node:crypto";
 const app = express();
 const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
 fs.mkdirSync(uploadsDir, { recursive: true });
+const photoCategories = ["Cover", "Drawing room", "Bedroom", "Dining room", "Other"] as const;
 const upload = multer({
   storage: multer.diskStorage({
     destination: uploadsDir,
@@ -37,11 +38,26 @@ const upload = multer({
       callback(null, `${randomUUID()}${extension}`);
     },
   }),
-  limits: { fileSize: 8 * 1024 * 1024, files: 10 },
+  limits: { fileSize: 8 * 1024 * 1024, files: 5 },
   fileFilter: (_req, file, callback) => {
-    callback(null, ["image/jpeg", "image/png", "image/webp"].includes(file.mimetype));
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
+      callback(new Error("Only JPG, PNG, and WebP photos are allowed."));
+      return;
+    }
+    callback(null, true);
   },
 });
+
+const removeUploadedFiles = async (files: Express.Multer.File[]) => {
+  await Promise.all(
+    files.map((file) =>
+      fs.promises.rm(file.path, { force: true }).catch((error: unknown) => {
+        console.error("Could not remove rejected apartment photo.", error);
+      }),
+    ),
+  );
+};
+
 app.use("/uploads", express.static(uploadsDir));
 app.use(
   cors({
@@ -238,33 +254,111 @@ app.use("/api", authenticate);
 app.post(
   "/api/apartments/:id/images",
   authorize("Admin", "Manager"),
-  upload.array("photos", 10),
+  upload.array("photos", 5),
   asyncRoute(async (req, res) => {
+    const files = req.files as Express.Multer.File[] | undefined;
     const apartmentId = idParam(req, res);
-    if (!apartmentId) return;
+    if (!apartmentId) {
+      await removeUploadedFiles(files ?? []);
+      return;
+    }
     if (
       !(await canManageResource((req as AuthRequest).user!, "apartment", apartmentId))
     ) {
+      await removeUploadedFiles(files ?? []);
       res.status(403).json({ error: "You cannot manage photos for this apartment." });
       return;
     }
-    const files = req.files as Express.Multer.File[] | undefined;
     if (!files?.length) {
       res.status(400).json({ error: "Choose at least one JPG, PNG, or WebP photo." });
       return;
     }
-    const inserted: unknown[] = [];
-    for (let index = 0; index < files.length; index += 1) {
-      const file = files[index];
-      const { rows } = await pool.query(
-        `INSERT INTO apartment_images (apartment_id, image_url, caption, sort_order)
-         VALUES ($1,$2,$3,$4)
-         RETURNING image_id AS id, image_url AS "imageUrl", caption, sort_order AS "sortOrder"`,
-        [apartmentId, `/uploads/${file.filename}`, file.originalname, index],
-      );
-      inserted.push(rows[0]);
+    const rawCategories = req.body.photoCategories;
+    const categories: unknown[] =
+      typeof rawCategories === "string"
+        ? [rawCategories]
+        : Array.isArray(rawCategories)
+          ? rawCategories
+          : [];
+    if (
+      categories.length !== files.length ||
+      categories.some(
+        (category) =>
+          typeof category !== "string" ||
+          !photoCategories.includes(category as (typeof photoCategories)[number]),
+      ) ||
+      new Set(categories).size !== categories.length
+    ) {
+      await removeUploadedFiles(files);
+      res.status(400).json({ error: "Choose one photo for each available photo category." });
+      return;
     }
-    res.status(201).json({ data: inserted });
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query("SELECT apartment_id FROM apartments WHERE apartment_id = $1 FOR UPDATE", [apartmentId]);
+      const { rows: existingImages } = await db.query(
+        "SELECT caption, sort_order AS \"sortOrder\" FROM apartment_images WHERE apartment_id = $1 ORDER BY sort_order",
+        [apartmentId],
+      );
+      const existingCategories = existingImages
+        .map((image) => image.caption)
+        .filter((caption): caption is string => typeof caption === "string");
+      if (existingImages.length + files.length > 5) {
+        await db.query("ROLLBACK");
+        await removeUploadedFiles(files);
+        res.status(400).json({ error: "An apartment can have a maximum of five photos." });
+        return;
+      }
+      if (
+        categories.some((category) => existingCategories.includes(String(category))) ||
+        (!existingCategories.includes("Cover") && !categories.includes("Cover"))
+      ) {
+        await db.query("ROLLBACK");
+        await removeUploadedFiles(files);
+        res.status(400).json({
+          error: "Add one cover photo and use each photo category only once.",
+        });
+        return;
+      }
+
+      const coverIndex = categories.indexOf("Cover");
+      if (coverIndex >= 0 && !existingCategories.includes("Cover")) {
+        await db.query(
+          "UPDATE apartment_images SET sort_order = sort_order + 1 WHERE apartment_id = $1",
+          [apartmentId],
+        );
+      }
+      const orderedFiles = files
+        .map((file, index) => ({ file, category: String(categories[index]) }))
+        .sort((left, right) => {
+          if (left.category === "Cover") return -1;
+          if (right.category === "Cover") return 1;
+          return 0;
+        });
+      const inserted: unknown[] = [];
+      let nextOrder =
+        existingImages.length +
+        (coverIndex >= 0 && !existingCategories.includes("Cover") ? 1 : 0);
+      for (const { file, category } of orderedFiles) {
+        const sortOrder = category === "Cover" ? 0 : nextOrder++;
+        const { rows } = await db.query(
+          `INSERT INTO apartment_images (apartment_id, image_url, caption, sort_order)
+           VALUES ($1,$2,$3,$4)
+           RETURNING image_id AS id, image_url AS url, caption, sort_order AS "sortOrder"`,
+          [apartmentId, `/uploads/${file.filename}`, category, sortOrder],
+        );
+        inserted.push(rows[0]);
+      }
+      await db.query("COMMIT");
+      res.status(201).json({ data: inserted });
+    } catch (error) {
+      await db.query("ROLLBACK");
+      await removeUploadedFiles(files);
+      sendDbError(error, res);
+    } finally {
+      db.release();
+    }
   }),
 );
 
@@ -684,7 +778,11 @@ app.get(
       `
     SELECT a.apartment_id AS id, a.building_id AS "buildingId", b.name AS building,
       a.user_id AS "tenantId", a.unit_number AS "unitNumber", a.floor, a.type, a.size,
-      a.status, a.rent_amount AS "rentAmount", a.tag, a.description
+      a.status, a.rent_amount AS "rentAmount", a.tag, a.description,
+      (SELECT COALESCE(json_agg(json_build_object(
+        'id', ai.image_id, 'url', ai.image_url, 'caption', ai.caption
+      ) ORDER BY ai.sort_order), '[]'::json)
+       FROM apartment_images ai WHERE ai.apartment_id = a.apartment_id) AS images
     FROM apartments a JOIN buildings b ON b.building_id = a.building_id
     ${filters.length ? `WHERE ${filters.join(" AND ")}` : ""}
     ORDER BY b.name, a.floor, a.unit_number LIMIT $1 OFFSET $2
@@ -698,10 +796,21 @@ app.get(
 app.post(
   "/api/apartments",
   authorize("Admin"),
+  upload.array("photos", 5),
   asyncRoute(async (req, res) => {
     const body = req.body as Record<string, unknown>;
+    const files = req.files as Express.Multer.File[] | undefined;
+    const photoFiles = files ?? [];
+    const rawCategories = body.photoCategories;
+    const categories: unknown[] =
+      typeof rawCategories === "string"
+        ? [rawCategories]
+        : Array.isArray(rawCategories)
+          ? rawCategories
+          : [];
     const missing = required(body, ["buildingId", "unitNumber"]);
     if (missing || !isUuid(body.buildingId)) {
+      await removeUploadedFiles(photoFiles);
       res
         .status(400)
         .json({ error: missing ?? "buildingId must be a valid UUID." });
@@ -709,14 +818,34 @@ app.post(
     }
     const rent = numberValue(body.rentAmount ?? 0, "rentAmount");
     if (typeof rent === "string" || rent < 0) {
+      await removeUploadedFiles(photoFiles);
       res.status(400).json({
         error:
           typeof rent === "string" ? rent : "rentAmount cannot be negative.",
       });
       return;
     }
+    if (
+      categories.length !== photoFiles.length ||
+      categories.some(
+        (category) =>
+          typeof category !== "string" ||
+          !photoCategories.includes(category as (typeof photoCategories)[number]),
+      ) ||
+      new Set(categories).size !== categories.length ||
+      (photoFiles.length > 0 && !categories.includes("Cover"))
+    ) {
+      await removeUploadedFiles(photoFiles);
+      res.status(400).json({
+        error: "Add one cover photo, then choose at most one photo for each category.",
+      });
+      return;
+    }
+
+    const db = await pool.connect();
     try {
-      const { rows } = await pool.query(
+      await db.query("BEGIN");
+      const { rows } = await db.query(
         `
       INSERT INTO apartments (building_id, user_id, unit_number, floor, type, size, status, rent_amount, tag, description)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -735,9 +864,29 @@ app.post(
           body.description ?? null,
         ],
       );
+      const apartmentId = rows[0].id as string;
+      const orderedFiles = photoFiles
+        .map((file, index) => ({ file, category: String(categories[index]) }))
+        .sort((left, right) => {
+          if (left.category === "Cover") return -1;
+          if (right.category === "Cover") return 1;
+          return 0;
+        });
+      for (const [index, item] of orderedFiles.entries()) {
+        await db.query(
+          `INSERT INTO apartment_images (apartment_id, image_url, caption, sort_order)
+           VALUES ($1,$2,$3,$4)`,
+          [apartmentId, `/uploads/${item.file.filename}`, item.category, index],
+        );
+      }
+      await db.query("COMMIT");
       res.status(201).json({ data: rows[0] });
     } catch (error) {
+      await db.query("ROLLBACK");
+      await removeUploadedFiles(photoFiles);
       sendDbError(error, res);
+    } finally {
+      db.release();
     }
   }),
 );
@@ -1417,6 +1566,22 @@ app.delete(
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   console.error(error);
+  if (error instanceof multer.MulterError) {
+    res.status(400).json({
+      error:
+        error.code === "LIMIT_FILE_COUNT"
+          ? "An apartment can have a maximum of five photos."
+          : error.message,
+    });
+    return;
+  }
+  if (
+    error instanceof Error &&
+    error.message === "Only JPG, PNG, and WebP photos are allowed."
+  ) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
   if (!res.headersSent)
     res.status(500).json({ error: "Internal server error" });
 });
