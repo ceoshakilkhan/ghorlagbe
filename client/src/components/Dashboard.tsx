@@ -79,6 +79,20 @@ const photoCategories: PhotoCategory[] = [
   "Dining room",
   "Other",
 ];
+const months = [
+  ["01", "January"],
+  ["02", "February"],
+  ["03", "March"],
+  ["04", "April"],
+  ["05", "May"],
+  ["06", "June"],
+  ["07", "July"],
+  ["08", "August"],
+  ["09", "September"],
+  ["10", "October"],
+  ["11", "November"],
+  ["12", "December"],
+];
 
 const emptyData: AdminData = {
   roles: [],
@@ -368,7 +382,7 @@ function OwnerWorkspace({ data }: { data: ReadOnlyData }) {
         </Panel>
         <Panel title="Payout records" description="Payout history for your apartments.">
           <Table headers={["Apartment", "Month", "Amount", "Status"]} empty="No payouts found.">
-            {data.payouts.map((item) => <tr key={item.id}><td>{item.apartment}</td><td>{formatDate(item.payoutMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
+            {data.payouts.map((item) => <tr key={item.id}><td>{item.apartment}</td><td>{formatMonth(item.payoutMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
           </Table>
         </Panel>
       </div>
@@ -404,7 +418,7 @@ function TenantWorkspace({ data }: { data: ReadOnlyData }) {
         </Panel>
         <Panel title="Payment history" description="Only your own payment records are visible.">
           <Table headers={["Apartment", "Month", "Amount", "Status"]} empty="No payments found.">
-            {data.payments.map((item) => <tr key={item.id}><td>{item.apartment}</td><td>{formatDate(item.paymentMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
+            {data.payments.map((item) => <tr key={item.id}><td>{item.apartment}</td><td>{formatMonth(item.paymentMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td></tr>)}
           </Table>
         </Panel>
       </div>
@@ -824,100 +838,76 @@ function UsersPanel({ data, create, update, remove }: { data: AdminData; create:
 
 function Payments({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
   const [editing, setEditing] = useState<Payment | null>(null);
-  const [form, setForm] = useState({ userId: "", apartmentId: "", paymentMonth: "", amount: "", paymentDate: "", status: "paid" });
-  const activeAgreement = data.rentalAgreements.find(
-    (agreement) =>
-      agreement.status === "active" &&
-      agreement.tenant_id === form.userId &&
-      agreement.apartment_id === form.apartmentId,
-  );
-  const updateSelection = (field: "userId" | "apartmentId", value: string) => {
-    const nextForm = { ...form, [field]: value };
-    const apartment = data.apartments.find(
-      (item) => item.id === nextForm.apartmentId,
-    );
-    if (nextForm.userId && apartment) {
-      const agreement = data.rentalAgreements.find(
-        (item) =>
-          item.status === "active" &&
-          item.tenant_id === nextForm.userId &&
-          item.apartment_id === nextForm.apartmentId,
-      );
-      nextForm.amount = Number(
-        agreement?.rent_amount ?? apartment.rentAmount,
-      ).toFixed(2);
-    } else {
-      nextForm.amount = "";
-    }
-    setForm(nextForm);
+  const [form, setForm] = useState(() => newPaymentForm());
+  const activeAgreements = data.rentalAgreements.filter((agreement) => agreement.status === "active");
+  const selectedAgreement = activeAgreements.find((agreement) => agreement.agreement_id === form.agreementId);
+  const tenant = data.users.find((item) => item.id === selectedAgreement?.tenant_id);
+  const apartment = data.apartments.find((item) => item.id === selectedAgreement?.apartment_id);
+  const setAgreement = (agreementId: string) => {
+    const agreement = activeAgreements.find((item) => item.agreement_id === agreementId);
+    setForm({
+      ...form,
+      agreementId,
+      amount: agreement ? Number(agreement.rent_amount).toFixed(2) : "",
+    });
   };
   return (
     <Panel title="Payments" description="Record rent payments and remove incorrect entries.">
-      <FormGrid onSubmit={async (event) => { event.preventDefault(); if (await create("/payments", { ...form, amount: Number(form.amount), paymentDate: form.paymentDate || undefined }, "payment")) setForm({ userId: "", apartmentId: "", paymentMonth: "", amount: "", paymentDate: "", status: "paid" }); }}>
-        <Field label="Tenant"><select required value={form.userId} onChange={(e) => updateSelection("userId", e.target.value)}><option value="">Select tenant</option>{data.users.filter((item) => item.role === "Tenant").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
-        <Field label="Apartment"><select required value={form.apartmentId} onChange={(e) => updateSelection("apartmentId", e.target.value)}><option value="">Select apartment</option>{data.apartments.map((item) => <option key={item.id} value={item.id}>{item.building} · {item.unitNumber}</option>)}</select></Field>
-        <Field label="Payment month"><input required type="date" value={form.paymentMonth} onChange={(e) => setForm({ ...form, paymentMonth: e.target.value })} /></Field>
-        <Field label="Amount"><input required min="0.01" step="0.01" type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /><small className="amount-hint">{activeAgreement ? "Auto-filled from the active rental agreement." : form.userId && form.apartmentId ? "No active lease found; apartment rent is suggested." : "Select a tenant and apartment to fill the rent amount."}</small></Field>
+      <FormGrid onSubmit={async (event) => { event.preventDefault(); if (!selectedAgreement) return; if (await create("/payments", { userId: selectedAgreement.tenant_id, apartmentId: selectedAgreement.apartment_id, paymentMonth: `${form.paymentYear}-${form.paymentMonth}-01`, amount: Number(form.amount), paymentDate: form.paymentDate || undefined, status: form.status }, "payment")) setForm(newPaymentForm()); }}>
+        <Field label="Rental agreement"><select required value={form.agreementId} onChange={(e) => setAgreement(e.target.value)}><option value="">Select rental agreement</option>{activeAgreements.map((item) => { const itemTenant = data.users.find((user) => user.id === item.tenant_id); const itemApartment = data.apartments.find((unit) => unit.id === item.apartment_id); return <option key={item.agreement_id} value={item.agreement_id}>{item.agreement_id.slice(0, 8)} · {itemTenant?.name ?? "Tenant"} · {itemApartment ? `${itemApartment.building} · ${itemApartment.unitNumber}` : "Apartment"}</option>; })}</select></Field>
+        <Field label="Tenant"><select disabled value={tenant?.id ?? ""}><option value="">Select agreement first</option>{tenant && <option value={tenant.id}>{tenant.name}</option>}</select></Field>
+        <Field label="Apartment"><select disabled value={apartment?.id ?? ""}><option value="">Select agreement first</option>{apartment && <option value={apartment.id}>{apartment.building} · {apartment.unitNumber}</option>}</select></Field>
+        <Field label="Payment month"><select required value={form.paymentMonth} onChange={(e) => setForm({ ...form, paymentMonth: e.target.value })}><option value="">Select month</option>{months.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+        <Field label="Payment year"><input required type="number" min="2000" max="2100" step="1" value={form.paymentYear} onChange={(e) => setForm({ ...form, paymentYear: e.target.value })} /></Field>
+        <Field label="Amount"><input required min="0.01" step="0.01" type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /><small className="amount-hint">{selectedAgreement ? "Auto-filled from the selected rental agreement." : "Select a rental agreement to fill the rent amount."}</small></Field>
         <Field label="Payment date"><input type="date" value={form.paymentDate} onChange={(e) => setForm({ ...form, paymentDate: e.target.value })} /></Field>
         <Field label="Status"><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="paid">Paid</option><option value="pending">Pending</option><option value="overdue">Overdue</option></select></Field>
       </FormGrid>
       <Table headers={["Tenant", "Apartment", "Month", "Amount", "Status", ""]} empty="No payments found.">
-        {data.payments.map((item) => <tr key={item.id}><td>{item.tenant}</td><td>{item.apartment}</td><td>{formatDate(item.paymentMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/payments/${item.id}`, "payment")} /></td></tr>)}
+        {data.payments.map((item) => <tr key={item.id}><td>{item.tenant}</td><td>{item.apartment}</td><td>{formatMonth(item.paymentMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/payments/${item.id}`, "payment")} /></td></tr>)}
       </Table>
-      {editing && <EditDialog title="Edit payment" values={{ paymentMonth: editing.paymentMonth.slice(0, 10), amount: String(editing.amount), paymentDate: editing.date?.slice(0, 10) || "", status: editing.status, method: editing.method || "", referenceNo: editing.referenceNo || "", note: editing.note || "" }} fields={[{ key: "paymentMonth", label: "Payment month", type: "date" }, { key: "amount", label: "Amount", type: "number" }, { key: "paymentDate", label: "Payment date", type: "date" }, { key: "status", label: "Status", options: ["pending", "paid", "failed", "refunded"] }, { key: "method", label: "Method" }, { key: "referenceNo", label: "Reference" }, { key: "note", label: "Note" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/payments/${editing.id}`, { ...values, amount: Number(values.amount), paymentDate: values.paymentDate || null }, "payment")) setEditing(null); }} />}
+      {editing && <EditDialog title="Edit payment" values={{ paymentMonth: editing.paymentMonth.slice(0, 7), amount: String(editing.amount), paymentDate: editing.date?.slice(0, 10) || "", status: editing.status, method: editing.method || "", referenceNo: editing.referenceNo || "", note: editing.note || "" }} fields={[{ key: "paymentMonth", label: "Payment month", type: "month" }, { key: "amount", label: "Amount", type: "number" }, { key: "paymentDate", label: "Payment date", type: "date" }, { key: "status", label: "Status", options: ["pending", "paid", "failed", "refunded"] }, { key: "method", label: "Method" }, { key: "referenceNo", label: "Reference" }, { key: "note", label: "Note" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/payments/${editing.id}`, { ...values, paymentMonth: `${values.paymentMonth}-01`, amount: Number(values.amount), paymentDate: values.paymentDate || null }, "payment")) setEditing(null); }} />}
     </Panel>
   );
 }
 
 function Payouts({ data, create, update, remove }: { data: AdminData; create: Mutation; update: Update; remove: Removal }) {
   const [editing, setEditing] = useState<Payout | null>(null);
-  const [form, setForm] = useState({ userId: "", apartmentId: "", payoutMonth: "", amount: "", payoutDate: "", status: "pending" });
-  const activeAgreement = data.ownerAgreements.find(
-    (agreement) =>
-      agreement.status === "active" &&
-      agreement.user_id === form.userId &&
-      agreement.apartment_id === form.apartmentId,
-  );
-  const updateSelection = (field: "userId" | "apartmentId", value: string) => {
-    const nextForm = { ...form, [field]: value };
-    const apartment = data.apartments.find(
-      (item) => item.id === nextForm.apartmentId,
-    );
-    const agreement = data.ownerAgreements.find(
-      (item) =>
-        item.status === "active" &&
-        item.user_id === nextForm.userId &&
-        item.apartment_id === nextForm.apartmentId,
-    );
+  const [form, setForm] = useState({ agreementId: "", payoutMonth: "", amount: "", payoutDate: "", status: "pending" });
+  const activeAgreements = data.ownerAgreements.filter((agreement) => agreement.status === "active");
+  const selectedAgreement = activeAgreements.find((agreement) => agreement.agreement_id === form.agreementId);
+  const owner = data.users.find((item) => item.id === selectedAgreement?.user_id);
+  const apartment = data.apartments.find((item) => item.id === selectedAgreement?.apartment_id);
+  const setAgreement = (agreementId: string) => {
+    const agreement = activeAgreements.find((item) => item.agreement_id === agreementId);
     const rentalAgreement = data.rentalAgreements.find(
-      (item) =>
-        item.status === "active" &&
-        item.apartment_id === nextForm.apartmentId,
+      (item) => item.status === "active" && item.apartment_id === agreement?.apartment_id,
     );
-    nextForm.amount =
-      nextForm.userId && apartment && agreement
-        ? (
-            (Number(rentalAgreement?.rent_amount ?? apartment.rentAmount) *
-              Number(agreement.rent_share_percent)) /
-            100
-          ).toFixed(2)
-        : "";
-    setForm(nextForm);
+    const unit = data.apartments.find((item) => item.id === agreement?.apartment_id);
+    const rentAmount = Number(rentalAgreement?.rent_amount ?? unit?.rentAmount);
+    setForm({
+      ...form,
+      agreementId,
+      amount: agreement && Number.isFinite(rentAmount)
+        ? ((rentAmount * Number(agreement.rent_share_percent)) / 100).toFixed(2)
+        : "",
+    });
   };
   return (
     <Panel title="Payouts" description="Track owner payouts and remove incorrect financial records.">
-      <FormGrid onSubmit={async (event) => { event.preventDefault(); if (await create("/payouts", { ...form, amount: Number(form.amount), payoutDate: form.payoutDate || undefined }, "payout")) setForm({ userId: "", apartmentId: "", payoutMonth: "", amount: "", payoutDate: "", status: "pending" }); }}>
-        <Field label="Owner"><select required value={form.userId} onChange={(e) => updateSelection("userId", e.target.value)}><option value="">Select owner</option>{data.users.filter((item) => item.role === "Owner").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
-        <Field label="Apartment"><select required value={form.apartmentId} onChange={(e) => updateSelection("apartmentId", e.target.value)}><option value="">Select apartment</option>{data.apartments.map((item) => <option key={item.id} value={item.id}>{item.building} · {item.unitNumber}</option>)}</select></Field>
-        <Field label="Payout month"><input required type="date" value={form.payoutMonth} onChange={(e) => setForm({ ...form, payoutMonth: e.target.value })} /></Field>
-        <Field label="Amount"><input required min="0.01" step="0.01" type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /><small className="amount-hint">{activeAgreement ? `Auto-calculated from active rent and the ${activeAgreement.rent_share_percent}% owner share.` : form.userId && form.apartmentId ? "No active owner agreement found; enter the payout amount manually." : "Select an owner and apartment to calculate the payout."}</small></Field>
+      <FormGrid onSubmit={async (event) => { event.preventDefault(); if (!selectedAgreement) return; if (await create("/payouts", { userId: selectedAgreement.user_id, apartmentId: selectedAgreement.apartment_id, payoutMonth: `${form.payoutMonth}-01`, amount: Number(form.amount), payoutDate: form.payoutDate || undefined, status: form.status }, "payout")) setForm({ agreementId: "", payoutMonth: "", amount: "", payoutDate: "", status: "pending" }); }}>
+        <Field label="Owner agreement"><select required value={form.agreementId} onChange={(e) => setAgreement(e.target.value)}><option value="">Select owner agreement</option>{activeAgreements.map((item) => { const itemOwner = data.users.find((user) => user.id === item.user_id); const itemApartment = data.apartments.find((unit) => unit.id === item.apartment_id); return <option key={item.agreement_id} value={item.agreement_id}>{item.agreement_id.slice(0, 8)} · {itemOwner?.name ?? "Owner"} · {itemApartment ? `${itemApartment.building} · ${itemApartment.unitNumber}` : "Apartment"}</option>; })}</select></Field>
+        <Field label="Owner"><select disabled value={owner?.id ?? ""}><option value="">Select agreement first</option>{owner && <option value={owner.id}>{owner.name}</option>}</select></Field>
+        <Field label="Apartment"><select disabled value={apartment?.id ?? ""}><option value="">Select agreement first</option>{apartment && <option value={apartment.id}>{apartment.building} · {apartment.unitNumber}</option>}</select></Field>
+        <Field label="Payout month"><input required type="month" value={form.payoutMonth} onChange={(e) => setForm({ ...form, payoutMonth: e.target.value })} /></Field>
+        <Field label="Amount"><input required min="0.01" step="0.01" type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /><small className="amount-hint">{selectedAgreement ? `Auto-calculated from active rent and the ${selectedAgreement.rent_share_percent}% owner share.` : "Select an owner agreement to calculate the payout."}</small></Field>
         <Field label="Payout date"><input type="date" value={form.payoutDate} onChange={(e) => setForm({ ...form, payoutDate: e.target.value })} /></Field>
         <Field label="Status"><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="pending">Pending</option><option value="paid">Paid</option></select></Field>
       </FormGrid>
       <Table headers={["Owner", "Apartment", "Month", "Amount", "Status", ""]} empty="No payouts found.">
-        {data.payouts.map((item) => <tr key={item.id}><td>{item.owner}</td><td>{item.apartment}</td><td>{formatDate(item.payoutMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/payouts/${item.id}`, "payout")} /></td></tr>)}
+        {data.payouts.map((item) => <tr key={item.id}><td>{item.owner}</td><td>{item.apartment}</td><td>{formatMonth(item.payoutMonth)}</td><td>৳{Number(item.amount).toLocaleString()}</td><td><Status value={item.status} /></td><td><Actions onEdit={() => setEditing(item)} onDelete={() => void remove(`/payouts/${item.id}`, "payout")} /></td></tr>)}
       </Table>
-      {editing && <EditDialog title="Edit payout" values={{ payoutMonth: editing.payoutMonth.slice(0, 10), amount: String(editing.amount), payoutDate: editing.date?.slice(0, 10) || "", status: editing.status, method: editing.method || "", referenceNo: editing.referenceNo || "", note: editing.note || "" }} fields={[{ key: "payoutMonth", label: "Payout month", type: "date" }, { key: "amount", label: "Amount", type: "number" }, { key: "payoutDate", label: "Payout date", type: "date" }, { key: "status", label: "Status", options: ["pending", "paid", "failed", "cancelled"] }, { key: "method", label: "Method" }, { key: "referenceNo", label: "Reference" }, { key: "note", label: "Note" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/payouts/${editing.id}`, { ...values, amount: Number(values.amount), payoutDate: values.payoutDate || null }, "payout")) setEditing(null); }} />}
+      {editing && <EditDialog title="Edit payout" values={{ payoutMonth: editing.payoutMonth.slice(0, 7), amount: String(editing.amount), payoutDate: editing.date?.slice(0, 10) || "", status: editing.status, method: editing.method || "", referenceNo: editing.referenceNo || "", note: editing.note || "" }} fields={[{ key: "payoutMonth", label: "Payout month", type: "month" }, { key: "amount", label: "Amount", type: "number" }, { key: "payoutDate", label: "Payout date", type: "date" }, { key: "status", label: "Status", options: ["pending", "paid", "failed", "cancelled"] }, { key: "method", label: "Method" }, { key: "referenceNo", label: "Reference" }, { key: "note", label: "Note" }]} onClose={() => setEditing(null)} onSave={async (values) => { if (await update(`/payouts/${editing.id}`, { ...values, payoutMonth: `${values.payoutMonth}-01`, amount: Number(values.amount), payoutDate: values.payoutDate || null }, "payout")) setEditing(null); }} />}
     </Panel>
   );
 }
@@ -969,4 +959,23 @@ function Table({ headers, children }: { headers: string[]; empty: string; childr
 function Delete({ onClick }: { onClick: () => void }) { return <button className="icon-danger" title="Delete" aria-label="Delete" onClick={onClick}><Trash2 size={15} /></button>; }
 function Status({ value }: { value: string }) { return <span className={`status status-${value.toLowerCase()}`}>{value}</span>; }
 function formatDate(value?: string) { return value ? new Date(value).toLocaleDateString() : "-"; }
+function newPaymentForm() {
+  const now = new Date();
+  return {
+    agreementId: "",
+    paymentMonth: "",
+    paymentYear: String(now.getFullYear()),
+    amount: "",
+    paymentDate: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`,
+    status: "paid",
+  };
+}
+function formatMonth(value?: string) {
+  if (!value) return "-";
+  const [year, month] = value.slice(0, 7).split("-").map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric",
+  });
+}
 function Stat({ label, value, icon }: { label: string; value: number; icon: React.ReactNode }) { return <div className="dashboard-stat"><div>{icon}</div><small>{label}</small><strong>{value}</strong></div>; }
